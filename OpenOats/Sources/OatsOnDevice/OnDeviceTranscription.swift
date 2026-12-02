@@ -3,17 +3,14 @@ import Foundation
 import OatsCore
 import WhisperKit
 
-/// The On-device Transcription backend: Parakeet v3 for its 25 European languages, Whisper large-v3-turbo for the rest,
-/// picked per Meeting from its language. The model loads on the first track and stays until Processing calls `unload()`.
+/// The On-device Transcription backend. Automatic (the default) picks Parakeet v3 for its 25 European languages and
+/// Whisper large-v3-turbo for the rest, per Meeting from its language; Settings can fix one model instead.
+/// The model loads on the first track and stays until Processing calls `unload()`.
 /// @unchecked Sendable: Processing transcribes one track at a time, so the loaded models are never shared.
 public final class OnDeviceTranscription: TranscriptionBackend, @unchecked Sendable {
-    public enum Model: String, Sendable { case parakeet = "parakeet-tdt-v3", whisper = "whisper-large-v3-turbo" }
+    public typealias Model = OnDeviceModel
 
-    /// Languages Parakeet v3 handles (NVIDIA parakeet-tdt-0.6b-v3 model card).
-    static let parakeetLanguages: Set<String> = [
-        "bg", "hr", "cs", "da", "nl", "en", "et", "fi", "fr", "de", "el", "hu", "it",
-        "lv", "lt", "mt", "pl", "pt", "ro", "ru", "sk", "sl", "es", "sv", "uk",
-    ]
+    static var parakeetLanguages: Set<String> { OnDeviceModel.parakeetLanguages }
     static let whisperVariant = "large-v3-v20240930"
     static let whisperRepo = "argmaxinc/whisperkit-coreml"
     public static var defaultModelsRoot: URL {
@@ -24,6 +21,8 @@ public final class OnDeviceTranscription: TranscriptionBackend, @unchecked Senda
     /// The model for the language of the last (or next) Meeting.
     public private(set) var model: Model
     public var name: String { model.rawValue }
+    /// The model chosen in Settings; nil = Automatic.
+    public let choice: Model?
     let language: String
     let modelsRoot: URL
     let progress: (@Sendable (Double) -> Void)?
@@ -31,16 +30,17 @@ public final class OnDeviceTranscription: TranscriptionBackend, @unchecked Senda
     private var whisper: WhisperKit?
 
     /// `language` (BCP 47; nil = system language) is used when a Meeting has none. `progress` reports model download (0…1).
-    public init(language: String? = nil, modelsRoot: URL = defaultModelsRoot, progress: (@Sendable (Double) -> Void)? = nil) {
+    /// `choice` is a `Model` raw value from Settings; nil or unknown = Automatic.
+    public init(language: String? = nil, choice: String? = nil, modelsRoot: URL = defaultModelsRoot,
+                progress: (@Sendable (Double) -> Void)? = nil) {
         self.language = Self.languageCode(language)
-        model = Self.model(for: self.language)
+        self.choice = choice.flatMap(Model.init(rawValue:))
+        model = self.choice ?? Self.model(for: self.language)
         self.modelsRoot = modelsRoot
         self.progress = progress
     }
 
-    public static func model(for language: String?) -> Model {
-        parakeetLanguages.contains(languageCode(language)) ? .parakeet : .whisper
-    }
+    public static func model(for language: String?) -> Model { .automatic(for: languageCode(language)) }
 
     static func languageCode(_ language: String?) -> String {
         let locale = language.map(Locale.init(identifier:)) ?? .current
@@ -48,26 +48,30 @@ public final class OnDeviceTranscription: TranscriptionBackend, @unchecked Senda
     }
 
     /// 1.x layout: FluidAudio downloads into the parent of this (never created) `current` folder.
-    var parakeetDirectory: URL { modelsRoot.appendingPathComponent("parakeet/parakeet-v3/current") }
+    func parakeetDirectory(_ model: Model) -> URL {
+        let folder = switch model {
+        case .parakeetV2: "parakeet-v2"
+        case .parakeetSmall: "parakeet-tdt-ctc-110m"
+        default: "parakeet-v3"
+        }
+        return modelsRoot.appendingPathComponent("parakeet/\(folder)/current")
+    }
     var whisperDirectory: URL {
         modelsRoot.appendingPathComponent("whisper/models/\(Self.whisperRepo)/openai_whisper-\(Self.whisperVariant)")
     }
 
     public var isDownloaded: Bool {
-        switch model {
-        case .parakeet: AsrModels.modelsExist(at: parakeetDirectory, version: .v3)
-        case .whisper: FileManager.default.fileExists(atPath: whisperDirectory.appendingPathComponent("config.json").path)
-        }
+        if let version = model.parakeetVersion { return AsrModels.modelsExist(at: parakeetDirectory(model), version: version) }
+        return FileManager.default.fileExists(atPath: whisperDirectory.appendingPathComponent("config.json").path)
     }
 
     /// Downloads the model if missing, without loading it (onboarding does this in the background).
     public func download() async throws {
         guard !isDownloaded else { return }
         let progress = progress
-        switch model {
-        case .parakeet:
-            try await AsrModels.download(to: parakeetDirectory, version: .v3) { progress?($0.fractionCompleted) }
-        case .whisper:
+        if let version = model.parakeetVersion {
+            try await AsrModels.download(to: parakeetDirectory(model), version: version) { progress?($0.fractionCompleted) }
+        } else {
             _ = try await WhisperKit.download(variant: Self.whisperVariant, downloadBase: modelsRoot.appendingPathComponent("whisper"),
                                               from: Self.whisperRepo) { progress?($0.fractionCompleted) }
         }
@@ -75,15 +79,14 @@ public final class OnDeviceTranscription: TranscriptionBackend, @unchecked Senda
 
     public func transcribe(_ audio: URL, language: String?) async throws -> [TimedSegment] {
         let language = Self.languageCode(language ?? self.language)
-        model = Self.model(for: language)
+        model = choice ?? Self.model(for: language)
         let samples = try TrackAudio.samples(of: audio)
         guard samples.count >= 16_000 else { return [] } // both models reject < 1 s
         try await download()
-        switch model {
-        case .parakeet:
+        if let version = model.parakeetVersion {
             if parakeet == nil {
                 let asr = AsrManager(config: .default)
-                try await asr.loadModels(try await AsrModels.load(from: parakeetDirectory, version: .v3))
+                try await asr.loadModels(try await AsrModels.load(from: parakeetDirectory(model), version: version))
                 parakeet = asr
             }
             // FluidAudio's own long-audio chunking drops stretches of speech, so feed it single-pass pieces.
@@ -97,22 +100,21 @@ public final class OnDeviceTranscription: TranscriptionBackend, @unchecked Senda
                 }
             }
             return Self.segments(tokens)
-        case .whisper:
-            if whisper == nil {
-                whisper = try await WhisperKit(WhisperKitConfig(model: Self.whisperVariant, modelRepo: Self.whisperRepo,
-                                                                modelFolder: whisperDirectory.path, verbose: false,
-                                                                prewarm: true, download: false))
-            }
-            // Always pass the language: auto-detect transliterates non-Latin scripts.
-            // Word timings give real start times (segment starts snap to the chunk start after silence).
-            let options = DecodingOptions(language: language,
-                                          skipSpecialTokens: true, wordTimestamps: true, chunkingStrategy: .vad)
-            let results = try await whisper!.transcribe(audioArray: samples, decodeOptions: options)
-            return results.flatMap(\.segments).map {
-                TimedSegment(start: Double($0.words?.first?.start ?? $0.start), end: Double($0.words?.last?.end ?? $0.end),
-                             text: $0.text.trimmingCharacters(in: .whitespaces))
-            }.filter { !$0.text.isEmpty && Self.isAudible($0, in: samples) }
         }
+        if whisper == nil {
+            whisper = try await WhisperKit(WhisperKitConfig(model: Self.whisperVariant, modelRepo: Self.whisperRepo,
+                                                            modelFolder: whisperDirectory.path, verbose: false,
+                                                            prewarm: true, download: false))
+        }
+        // Always pass the language: auto-detect transliterates non-Latin scripts.
+        // Word timings give real start times (segment starts snap to the chunk start after silence).
+        let options = DecodingOptions(language: language,
+                                      skipSpecialTokens: true, wordTimestamps: true, chunkingStrategy: .vad)
+        let results = try await whisper!.transcribe(audioArray: samples, decodeOptions: options)
+        return results.flatMap(\.segments).map {
+            TimedSegment(start: Double($0.words?.first?.start ?? $0.start), end: Double($0.words?.last?.end ?? $0.end),
+                         text: $0.text.trimmingCharacters(in: .whitespaces))
+        }.filter { !$0.text.isEmpty && Self.isAudible($0, in: samples) }
     }
 
     public func unload() async {
@@ -181,7 +183,19 @@ extension BackendMakers {
     /// `builtIn` plus the On-device backend, which lives outside OatsCore because of its model packages.
     public static func withOnDevice(progress: (@Sendable (Double) -> Void)? = nil) -> BackendMakers {
         var makers = builtIn
-        makers.transcription[.onDevice] = { _ in OnDeviceTranscription(progress: progress) }
+        makers.transcription[.onDevice] = { setup in OnDeviceTranscription(choice: setup.model, progress: progress) }
         return makers
+    }
+}
+
+extension OnDeviceModel {
+    /// FluidAudio's version for a Parakeet model; nil for Whisper.
+    var parakeetVersion: AsrModelVersion? {
+        switch self {
+        case .parakeet: .v3
+        case .parakeetV2: .v2
+        case .parakeetSmall: .tdtCtc110m
+        case .whisper: nil
+        }
     }
 }

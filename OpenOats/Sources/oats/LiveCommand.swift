@@ -6,9 +6,9 @@ import OatsOnDevice
 /// `LiveLine` as JSON per line on stdout and appends finals to `live.jsonl`. Exits once the Meeting stops recording,
 /// after transcribing what is left. On a Meeting that isn't recording it transcribes the whole tracks once (tests).
 /// With `fromEnd` (turned back on mid-Meeting) it starts at what is recorded next, skipping the audio before.
-func liveCommand(_ id: String, language: String, fromEnd: Bool = false) async throws {
+func liveCommand(_ id: String, language: String, choice: String?, fromEnd: Bool = false) async throws {
     guard let folder = meetingStore.folder(id: id) else { throw CLIError("No Meeting \(id).") }
-    let live = try await LiveTranscriber.load(language: (try? folder.readStatus().language) ?? language)
+    let live = try await LiveTranscriber.load(language: (try? folder.readStatus().language) ?? language, choice: choice)
     defer { Task { await live.unload() } }
     if !FileManager.default.fileExists(atPath: folder.liveLinesURL.path) { // turned back on: keep the earlier lines
         FileManager.default.createFile(atPath: folder.liveLinesURL.path, contents: nil)

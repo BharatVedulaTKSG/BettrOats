@@ -4,7 +4,7 @@ import OatsCore
 import OatsOnDevice
 
 let usage = """
-usage: oats transcribe <audio> [<system-audio>] [--language <code>] > meeting.md
+usage: oats transcribe <audio> [<system-audio>] [--language <code>] [--model <on-device model>] > meeting.md
        oats process <meeting-id> [--notes-folder <dir>]
        oats notes <meeting>
        oats record [--fake-source] [--seconds <n>] [--notes-folder <dir>]
@@ -38,6 +38,12 @@ let settings = SettingsStore(secrets: appChild
 
 nonisolated func exitNow() { exit(1) }
 
+/// The on-device model chosen in Settings; nil = Automatic, or a cloud backend is set.
+func onDeviceChoice() -> String? {
+    let config = settings.load().transcription
+    return config.type == .onDevice ? config.model : nil
+}
+
 func run(_ folder: MeetingFolder, _ options: ProcessingOptions) async throws -> String {
     let status = try await Processing.run(folder, options: options)
     if let error = status.lastError { throw CLIError(error) }
@@ -62,12 +68,20 @@ func processingOptions(_ args: inout [String]) -> ProcessingOptions {
 var args = Array(CommandLine.arguments.dropFirst())
 do {
     switch (args.first, args.count) {
-    case ("transcribe", 2...5):
+    case ("transcribe", 2...7):
         // A throwaway Meeting: import, process with the saved backends, print the Meeting file, delete everything.
         args.removeFirst()
         var language = settings.load().meetingLanguage
         if let i = args.firstIndex(of: "--language"), i + 1 < args.count {
             language = args[i + 1]
+            args.removeSubrange(i...(i + 1))
+        }
+        var model: String?
+        if let i = args.firstIndex(of: "--model"), i + 1 < args.count {
+            model = args[i + 1]
+            guard OnDeviceModel(rawValue: model!) != nil else {
+                throw CLIError("Unknown model \(model!). One of: \(OnDeviceModel.allCases.map(\.rawValue).joined(separator: ", ")).")
+            }
             args.removeSubrange(i...(i + 1))
         }
         guard (1...2).contains(args.count) else { throw CLIError(usage) }
@@ -77,6 +91,7 @@ do {
         var options = settings.processingOptions()
         options.notesFolder = temp
         options.keepAudio = false
+        if let model { options.transcription = OnDeviceTranscription(language: language, choice: model) }
         print(try String(contentsOfFile: try await run(folder, options), encoding: .utf8), terminator: "")
     case ("process", 2...4):
         // Retry an unfinished Meeting, or re-process a done one (needs its kept audio). Prints the Meeting file path.
@@ -86,7 +101,8 @@ do {
         guard args.count == 1, let folder = meetingStore.folder(id: args[0]) else { throw CLIError("No Meeting \(args.joined()).") }
         if try folder.readStatus().state == .done { try Processing.prepareReprocess(folder) }
         print(try await run(folder, options))
-    case ("download", 1): try await OnDeviceTranscription(language: settings.load().language).download() // onboarding
+    case ("download", 1): // onboarding
+        try await OnDeviceTranscription(language: settings.load().language, choice: onDeviceChoice()).download()
     case ("notes", 2): print(try await notesCommand(args[1]), terminator: "")
     case ("recover", _):
         args.removeFirst()
@@ -100,7 +116,8 @@ do {
         try await recordCommand(source: source, seconds: seconds, language: settings.load().meetingLanguage, options: options)
     case ("calls", 1): callsCommand()
     case ("live", 2...3): // the app's live preview child
-        try await liveCommand(args[1], language: settings.load().meetingLanguage, fromEnd: args.contains("--from-end"))
+        try await liveCommand(args[1], language: settings.load().meetingLanguage, choice: onDeviceChoice(),
+                              fromEnd: args.contains("--from-end"))
     default:
         FileHandle.standardError.write(Data("\(usage)\n".utf8))
         exit(2)

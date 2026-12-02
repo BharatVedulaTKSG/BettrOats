@@ -107,8 +107,53 @@ struct AITab: View {
                 test: model.testTranscription
             )
             .accessibilityIdentifier("settings.transcriptionBackend")
+            if model.settings.transcription.type == .onDevice {
+                OnDeviceModelSection(model: model)
+            }
         }
         .formStyle(.grouped)
+    }
+}
+
+/// Which on-device model transcribes: Automatic (by the Meeting's language) or one fixed model.
+struct OnDeviceModelSection: View {
+    @ObservedObject var model: SettingsModel
+
+    private var choice: Binding<String> {
+        Binding { model.settings.transcription.model ?? "" } set: { model.settings.transcription.model = $0.isEmpty ? nil : $0 }
+    }
+
+    private var language: String { model.settings.meetingLanguage }
+    private var chosen: OnDeviceModel? { model.settings.transcription.model.flatMap(OnDeviceModel.init(rawValue:)) }
+
+    var body: some View {
+        Section {
+            Picker("Model", selection: choice) {
+                option("Automatic", "Parakeet v3 for English and 24 other European languages, Whisper for the rest. "
+                    + "For \(SettingsModel.languageName(language)) that's \(OnDeviceModel.automatic(for: language).label).")
+                    .tag("")
+                ForEach(OnDeviceModel.allCases, id: \.rawValue) { option($0.label, $0.summary).tag($0.rawValue) }
+            }
+            .pickerStyle(.radioGroup)
+            .accessibilityIdentifier("settings.onDeviceModel")
+            if let chosen, !chosen.handles(language) {
+                Label("\(chosen.label) can't transcribe \(SettingsModel.languageName(language)), your meeting language. "
+                    + "Choose Automatic or Whisper, or change the language under General.", systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(Theme.attention)
+            }
+        } header: { Text("On-device model") } footer: {
+            Text("Models download the first time they're used and stay on this Mac. The live transcript always uses Parakeet: "
+                + "the one chosen here, or Parakeet v3 with Automatic or Whisper.")
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func option(_ title: String, _ detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+            Text(detail).font(Theme.meta).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.vertical, 2)
     }
 }
 

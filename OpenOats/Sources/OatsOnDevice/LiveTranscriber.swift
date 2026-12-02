@@ -37,14 +37,19 @@ public final class LiveTranscriber: @unchecked Sendable {
         self.asr = asr
     }
 
-    /// Loads Silero VAD and Parakeet v3, downloading either if missing. Throws for a language Parakeet doesn't cover.
-    public static func load(language: String?, modelsRoot: URL = OnDeviceTranscription.defaultModelsRoot) async throws -> LiveTranscriber {
-        let onDevice = OnDeviceTranscription(language: language, modelsRoot: modelsRoot)
-        guard onDevice.model == .parakeet else { throw LiveError.unsupportedLanguage(onDevice.language) }
+    /// Loads Silero VAD and a Parakeet model, downloading either if missing: the one chosen in Settings, or Parakeet v3
+    /// when Automatic or Whisper is chosen (Whisper is too slow to keep up live). Throws for a language Parakeet
+    /// doesn't cover.
+    public static func load(language: String?, choice: String? = nil,
+                            modelsRoot: URL = OnDeviceTranscription.defaultModelsRoot) async throws -> LiveTranscriber {
+        let chosen = choice.flatMap(OnDeviceModel.init(rawValue:))
+        let model = chosen?.isParakeet == true ? chosen! : .parakeet
+        let onDevice = OnDeviceTranscription(language: language, choice: model.rawValue, modelsRoot: modelsRoot)
+        guard model.handles(onDevice.language) || chosen == model else { throw LiveError.unsupportedLanguage(onDevice.language) }
         try await onDevice.download()
         let vad = try await VadManager(config: .default, modelDirectory: modelsRoot.appendingPathComponent("vad"))
         let asr = AsrManager(config: .default)
-        try await asr.loadModels(try await AsrModels.load(from: onDevice.parakeetDirectory, version: .v3))
+        try await asr.loadModels(try await AsrModels.load(from: onDevice.parakeetDirectory(model), version: model.parakeetVersion!))
         return LiveTranscriber(vad: vad, asr: asr)
     }
 

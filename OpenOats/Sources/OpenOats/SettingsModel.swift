@@ -34,7 +34,8 @@ final class SettingsModel: ObservableObject {
 
     /// Parakeet's languages plus common Whisper ones; "" = the system language.
     let languages = ["ar", "bg", "cs", "da", "de", "el", "en", "es", "et", "fa", "fi", "fr", "he", "hi", "hr", "hu", "id", "it", "ja",
-                     "ko", "lt", "lv", "ms", "mt", "nl", "pl", "pt", "ro", "ru", "sk", "sl", "sv", "th", "tr", "uk", "ur", "vi", "zh"]
+                     "ko", "lt", "lv", "ms", "mt", "nl", "pl", "pt", "ro", "ru", "sk", "sl", "sv", "th", "tr", "uk", "ur", "vi", "zh",
+                     "bn", "gu", "kn", "ml", "mr", "ta", "te"]
         .sorted { SettingsModel.languageName($0) < SettingsModel.languageName($1) }
 
     private init() {
