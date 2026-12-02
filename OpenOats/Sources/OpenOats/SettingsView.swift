@@ -49,8 +49,8 @@ struct GeneralTab: View {
                     .accessibilityIdentifier("settings.followTeamsMute")
             } header: { Text("Microphone") } footer: {
                 Text("Without headphones your mic also hears the other side, which would be transcribed a second time as You. "
-                    + "This removes it the way call apps do, using macOS's voice processing on the built-in or default mic. "
-                    + "Applies from the next recording. Muted in Teams: your mic records silence until you unmute "
+                    + "OpenOats compares your mic with what your speakers played and leaves out the echo, keeping you even when "
+                    + "you talk over someone. The audio itself isn't changed. Muted in Teams: your mic records silence until you unmute "
                     + "(read from Teams' mic button; needs the Accessibility permission).")
                     .foregroundStyle(.secondary)
             }

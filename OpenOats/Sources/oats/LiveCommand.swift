@@ -6,7 +6,8 @@ import OatsOnDevice
 /// `LiveLine` as JSON per line on stdout and appends finals to `live.jsonl`. Exits once the Meeting stops recording,
 /// after transcribing what is left. On a Meeting that isn't recording it transcribes the whole tracks once (tests).
 /// With `fromEnd` (turned back on mid-Meeting) it starts at what is recorded next, skipping the audio before.
-func liveCommand(_ id: String, language: String, choice: String?, fromEnd: Bool = false) async throws {
+/// With `removeEcho`, the Mic track goes through the echo gate first, so Them heard by the mic isn't shown as You.
+func liveCommand(_ id: String, language: String, choice: String?, fromEnd: Bool = false, removeEcho: Bool = true) async throws {
     guard let folder = meetingStore.folder(id: id) else { throw CLIError("No Meeting \(id).") }
     let live = try await LiveTranscriber.load(language: (try? folder.readStatus().language) ?? language, choice: choice)
     defer { Task { await live.unload() } }
@@ -75,6 +76,7 @@ func liveCommand(_ id: String, language: String, choice: String?, fromEnd: Bool 
         }
     }
 
+    let gate = removeEcho ? EchoGate() : nil
     var lastStatusCheck = Date.distantPast
     var recording = true
     while true {
@@ -85,8 +87,11 @@ func liveCommand(_ id: String, language: String, choice: String?, fromEnd: Bool 
         // System first, so a Mic-track line can be checked against the Them speech it may echo.
         var gotAudio = false
         for track in [Track.system, .mic] {
-            let samples = tails[track]!.readNew()
+            var samples = tails[track]!.readNew()
             gotAudio = gotAudio || !samples.isEmpty
+            if let gate {
+                if track == .system { gate.addSystem(samples) } else { samples = gate.clean(samples) }
+            }
             emit(await live.feed(samples, track: track))
         }
         release()
@@ -94,6 +99,7 @@ func liveCommand(_ id: String, language: String, choice: String?, fromEnd: Bool 
         if !recording && !gotAudio { break }
         if recording { try await Task.sleep(for: .milliseconds(500)) }
     }
+    if let gate { emit(await live.feed(gate.flush(), track: .mic)) }
     emit(await live.flush())
     release(everything: true)
 }

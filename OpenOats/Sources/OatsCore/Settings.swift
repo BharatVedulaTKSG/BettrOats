@@ -25,7 +25,8 @@ public struct Settings: Codable, Sendable, Equatable {
     public var subtitleStyle = SubtitleStyle()
     /// Title recordings of Teams calls from the Teams call window ("Weekly Status", "Call with Jane Doe").
     public var titleFromTeams = true
-    /// macOS voice processing on the Mic track, so the other side played on the speakers isn't recorded as You.
+    /// Remove the other side heard through the speakers from the Mic track before transcribing it (`EchoGate`), so
+    /// it isn't shown as You. The recorded audio itself is untouched.
     public var echoCancellation = true
     /// While you're muted in a Teams call, the Mic track records silence.
     public var followTeamsMute = true
@@ -146,7 +147,7 @@ public struct SettingsStore: @unchecked Sendable {
         return ProcessingOptions(
             transcription: transcriptionBackend(s.transcription), notes: notesBackend(s.notes),
             notesStep: NotesWriter.step(prompt: s.notesPrompt ?? NotesWriter.defaultPrompt, vocabulary: s.vocabulary),
-            notesFolder: s.notesFolder, keepAudio: !s.deleteAudioAfterProcessing
+            notesFolder: s.notesFolder, keepAudio: !s.deleteAudioAfterProcessing, removeEcho: s.echoCancellation
         )
     }
 

@@ -45,14 +45,18 @@ public struct ProcessingOptions: Sendable {
     public var notesFolder: URL
     /// false deletes the tracks once the Meeting file exists; true compresses them to `.m4a`.
     public var keepAudio: Bool
+    /// Run the Mic track through `EchoGate` (against the System track) before transcribing it.
+    public var removeEcho: Bool
 
     public init(transcription: any TranscriptionBackend, notes: (any NotesBackend)? = nil,
-                notesStep: @escaping NotesStep = Processing.defaultNotesStep, notesFolder: URL, keepAudio: Bool = true) {
+                notesStep: @escaping NotesStep = Processing.defaultNotesStep, notesFolder: URL, keepAudio: Bool = true,
+                removeEcho: Bool = false) {
         self.transcription = transcription
         self.notes = notes
         self.notesStep = notesStep
         self.notesFolder = notesFolder
         self.keepAudio = keepAudio
+        self.removeEcho = removeEcho
     }
 }
 
@@ -94,7 +98,14 @@ public enum Processing {
                 guard !durations.isEmpty else { throw ProcessingError.noTracks }
                 do {
                     for track in Track.allCases where folder.readCheckpoint(track.rawValue, as: [TimedSegment].self) == nil {
-                        guard let audio = folder.trackFiles(track).first else { continue }
+                        guard var audio = folder.trackFiles(track).first else { continue }
+                        // Without headphones the mic hears Them: silence that before it can become You lines.
+                        var cleaned: URL?
+                        if track == .mic, options.removeEcho, let system = folder.trackFiles(.system).first {
+                            cleaned = try EchoGate.clean(mic: audio, system: system, in: folder.url)
+                            audio = cleaned ?? audio
+                        }
+                        defer { if let cleaned { try? FileManager.default.removeItem(at: cleaned.deletingLastPathComponent()) } }
                         let segments = try await options.transcription.transcribe(audio, language: status.language)
                         try folder.writeCheckpoint(track.rawValue, segments)
                     }
