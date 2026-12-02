@@ -11,6 +11,7 @@ final class SubtitleOverlay {
 
     private var panel: NSPanel?
     private var watching: Set<AnyCancellable> = []
+    private var hoverTimer: Timer?
 
     /// Follows the live session and the settings from launch on.
     func follow() {
@@ -30,12 +31,32 @@ final class SubtitleOverlay {
         let settings = SettingsModel.shared.settings
         guard LiveSession.shared.running, settings.liveDisplay == .subtitles else {
             panel?.orderOut(nil)
+            hoverTimer?.invalidate()
+            hoverTimer = nil
+            SubtitleScroll.shared.live()
             return
         }
         let panel = panel ?? makePanel()
         self.panel = panel
         panel.setFrame(Self.frame(for: settings.subtitleStyle, on: NSScreen.main ?? NSScreen.screens[0]), display: true)
         panel.orderFrontRegardless()
+        if hoverTimer == nil {
+            hoverTimer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { _ in
+                MainActor.assumeIsolated { SubtitleOverlay.shared.trackPointer() }
+            }
+        }
+    }
+
+    /// Click-through, except while the pointer is over the subtitles themselves: then they take the scroll wheel (to
+    /// read back) and the Back to Live button. Reading back returns to live by itself after a while without scrolling.
+    private func trackPointer() {
+        guard let panel else { return }
+        let scroll = SubtitleScroll.shared
+        let box = panel.convertToScreen(scroll.box)
+        let over = !scroll.box.isEmpty && box.insetBy(dx: -6, dy: -6).contains(NSEvent.mouseLocation)
+        if panel.ignoresMouseEvents == over { panel.ignoresMouseEvents = !over }
+        if scroll.hovering != over { scroll.hovering = over }
+        if scroll.back > 0, !over, Date().timeIntervalSince(scroll.lastScroll) > 20 { scroll.live() }
     }
 
     private func makePanel() -> NSPanel {
@@ -48,7 +69,8 @@ final class SubtitleOverlay {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         panel.sharingType = .none // left out of screen shares where macOS honours it (see ADR 0007)
         panel.isReleasedWhenClosed = false
-        panel.contentView = NSHostingView(rootView: SubtitleView(session: .shared, settings: .shared))
+        panel.becomesKeyOnlyIfNeeded = true
+        panel.contentView = ScrollableHostingView(rootView: SubtitleView(session: .shared, settings: .shared))
         return panel
     }
 
@@ -63,23 +85,69 @@ final class SubtitleOverlay {
     }
 }
 
+/// Reading back through the subtitles: how many lines back from live, and where the subtitle box is (panel
+/// coordinates), so the overlay knows when the pointer is over it.
+@MainActor
+final class SubtitleScroll: ObservableObject {
+    static let shared = SubtitleScroll()
+    /// Lines back from the newest; 0 = live.
+    @Published var back = 0
+    @Published var hovering = false
+    var box: CGRect = .zero
+    var lastScroll = Date.distantPast
+    private var pending: CGFloat = 0
+
+    /// Wheel or trackpad movement: up reads earlier lines, down comes back towards live.
+    func scroll(_ delta: CGFloat, precise: Bool, lines: Int) {
+        pending += precise ? delta / 24 : delta
+        let steps = Int(pending)
+        guard steps != 0 else { return }
+        pending -= CGFloat(steps)
+        back = min(max(0, lines - 1), max(0, back + steps))
+        lastScroll = Date()
+    }
+
+    func live() {
+        back = 0
+        pending = 0
+    }
+}
+
+/// Passes scroll-wheel and trackpad scrolling over the subtitles to `SubtitleScroll`.
+final class ScrollableHostingView: NSHostingView<SubtitleView> {
+    override func scrollWheel(with event: NSEvent) {
+        MainActor.assumeIsolated {
+            SubtitleScroll.shared.scroll(event.scrollingDeltaY, precise: event.hasPreciseScrollingDeltas, lines: LiveSession.shared.lines.count)
+        }
+    }
+}
+
 /// The subtitle lines: the newest at full strength, older ones above it smaller, fainter and progressively blurred,
 /// sliding up as new lines arrive. With `sample` it draws fixed lines (the Settings preview) and never fades out.
+/// Scrolled back, it shows earlier lines sharp, with a Back to Live button.
 struct SubtitleView: View {
     @ObservedObject var session: LiveSession
     @ObservedObject var settings: SettingsModel
     var sample: [LiveLine]?
+    @ObservedObject private var scroll = SubtitleScroll.shared
 
     private var style: SubtitleStyle { settings.settings.subtitleStyle }
+    private var back: Int { sample == nil ? scroll.back : 0 }
 
     var body: some View {
-        let shown = Array((sample.map { $0.enumerated().map { (line: $0.element, id: "s\($0.offset)") } } ?? session.lines)
-            .suffix(max(1, style.lines)))
+        let all = sample.map { $0.enumerated().map { (line: $0.element, id: "s\($0.offset)") } } ?? session.lines
+        let end = max(0, all.count - back)
+        let shown = Array(all[..<end].suffix(max(1, style.lines)))
         TimelineView(.periodic(from: .now, by: 1)) { context in
-            let fresh = sample != nil || context.date.timeIntervalSince(session.lastLineAt) < style.hideAfter
+            let fresh = sample != nil || back > 0 || (sample == nil && scroll.hovering)
+                || context.date.timeIntervalSince(session.lastLineAt) < style.hideAfter
             VStack(spacing: CGFloat(style.fontSize) * 0.3) {
+                if back > 0 {
+                    Text("\(back) line\(back == 1 ? "" : "s") back").font(.system(size: max(11, style.fontSize * 0.45), weight: .semibold))
+                        .foregroundStyle(Color(hex: style.textColor).opacity(0.7))
+                }
                 ForEach(Array(shown.enumerated()), id: \.element.id) { index, item in
-                    let look = style.look(age: shown.count - 1 - index)
+                    let look = back > 0 ? (blur: 0.0, opacity: 1.0, scale: 1.0) : style.look(age: shown.count - 1 - index)
                     SubtitleLine(line: item.line, style: style)
                         .scaleEffect(look.scale, anchor: .bottom)
                         .blur(radius: look.blur)
@@ -91,16 +159,44 @@ struct SubtitleView: View {
             .padding(.horizontal, CGFloat(style.fontSize) * 0.9)
             .padding(.vertical, CGFloat(style.fontSize) * 0.5)
             .background(RoundedRectangle(cornerRadius: CGFloat(style.fontSize) * 0.6, style: .continuous)
-                .fill(Color(hex: style.backgroundColor).opacity(style.backgroundOpacity)))
+                .fill(Color(hex: style.backgroundColor).opacity(max(style.backgroundOpacity, back > 0 || scroll.hovering ? 0.55 : 0))))
+            .overlay(alignment: style.position == .bottom ? .bottomTrailing : .topTrailing) {
+                if back > 0 {
+                    Button { scroll.live() } label: {
+                        Label("Back to Live", systemImage: "arrow.down.to.line").font(.system(size: 12, weight: .semibold))
+                            .padding(.horizontal, 10).padding(.vertical, 5)
+                            .background(Capsule().fill(Theme.recording))
+                            .foregroundStyle(.white)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(8)
+                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
+                    .accessibilityHint("Shows the newest lines again")
+                } else if scroll.hovering, sample == nil, all.count > shown.count {
+                    Text("Scroll for earlier lines").font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Color(hex: style.textColor).opacity(0.6)).padding(8)
+                }
+            }
+            .background(GeometryReader { geo in
+                Color.clear.onAppear { if sample == nil { scroll.box = flip(geo.frame(in: .global), geo) } }
+                    .onChange(of: geo.frame(in: .global)) { _, frame in if sample == nil { scroll.box = flip(frame, geo) } }
+            })
             .opacity(fresh && !shown.isEmpty ? 1 : 0)
             .animation(Theme.reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.55, dampingFraction: 0.86),
                        value: shown.map(\.id))
             .animation(.easeInOut(duration: 0.6), value: fresh)
+            .animation(Theme.snappy, value: back)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: style.position == .bottom ? .bottom : .top)
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(shown.last.map { "\($0.line.speaker): \($0.line.text)" } ?? "")
     }
+}
+
+/// SwiftUI's global frame has its origin at the top left; AppKit's window coordinates at the bottom left.
+@MainActor private func flip(_ frame: CGRect, _ geo: GeometryProxy) -> CGRect {
+    guard let height = NSApp.windows.first(where: { $0.contentView is ScrollableHostingView })?.contentView?.bounds.height else { return frame }
+    return CGRect(x: frame.minX, y: height - frame.maxY, width: frame.width, height: frame.height)
 }
 
 private struct SubtitleLine: View {
