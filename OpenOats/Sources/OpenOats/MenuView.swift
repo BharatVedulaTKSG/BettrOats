@@ -5,6 +5,8 @@ import SwiftUI
 /// The menu bar panel: Start/Stop, elapsed time and level meters while recording, the Processing queue.
 struct MenuView: View {
     @ObservedObject var model: AppModel
+    @ObservedObject private var settings = SettingsModel.shared
+    @ObservedObject private var live = LiveSession.shared
     @Environment(\.dismiss) private var dismiss
     /// The panel is key exactly while it is open (it closes when it loses focus); `onDisappear` doesn't fire on close.
     /// The meters, timer and Processing sweep only run while it is.
@@ -39,8 +41,9 @@ struct MenuView: View {
             if !model.queue.isEmpty { queue.transition(Theme.rise) }
             Theme.line.frame(height: 1)
             VStack(spacing: 0) {
-                if model.recorder != nil || LiveSession.shared.running {
-                    row("Live Transcript", "text.bubble", key: "l") { AppActions.openLiveWindow() }
+                liveSwitch
+                if live.running || live.paused {
+                    row("Show Live Transcript", "macwindow.on.rectangle", key: "l") { AppActions.openLiveWindow() }
                 }
                 row("Open OpenOats", "macwindow", key: "o") { AppActions.openMainWindow() }
                 row("Settings…", "gearshape", key: ",") { AppActions.openSettings() }
@@ -134,6 +137,25 @@ struct MenuView: View {
             }
         }
         .padding([.horizontal, .bottom], Theme.s4)
+    }
+
+    /// On/off for the live transcript, for this recording and the next. Turning it off mid-recording stops it at once,
+    /// so it can't show up in a screen share; on again starts from what is said next.
+    private var liveSwitch: some View {
+        HStack(spacing: Theme.s2) {
+            Image(systemName: "text.bubble").frame(width: 16).foregroundStyle(Theme.ink2)
+            Text("Live Transcript").font(Theme.ui).foregroundStyle(Theme.ink)
+            Spacer()
+            if live.paused { Text("Paused").font(Theme.meta).foregroundStyle(Theme.ink3) }
+            Toggle("Live Transcript", isOn: $settings.settings.liveTranscript)
+                .toggleStyle(.switch).controlSize(.mini).labelsHidden()
+                .tint(Theme.accent)
+                .accessibilityIdentifier("menu.liveTranscript")
+        }
+        .padding(.horizontal, Theme.s2)
+        .frame(height: 28)
+        .contentShape(Rectangle())
+        .onTapGesture { settings.settings.liveTranscript.toggle() }
     }
 
     private func row(_ title: String, _ icon: String, key: KeyEquivalent? = nil, action: @escaping () -> Void) -> some View {

@@ -160,13 +160,20 @@ final class AppModel: ObservableObject {
     }
 
     /// With "Show a live transcript" on: the `oats live` child for the new recording, and its window (ADR 0007).
-    private func startLive() {
+    private func startLive(fromNow: Bool = false) {
         guard settings.load().liveTranscript, let recorder, let startedAt,
               ProcessInfo.processInfo.environment["OATS_FAKE_CAPTURE"] != "1" else { return }
-        let process = Self.oatsChild("live", recorder.folder.id)
+        let process = fromNow ? Self.oatsChild("live", recorder.folder.id, "--from-end") : Self.oatsChild("live", recorder.folder.id)
         process.qualityOfService = .utility
         LiveSession.shared.start(recorder.folder, startedAt: startedAt, child: process)
         AppActions.openLiveWindow()
+    }
+
+    /// The live transcript switch (menu bar or Settings) during a recording: off stops the preview at once (before a
+    /// screen share, say), on starts it again from what is said next. Without a recording it only sets the next one.
+    func liveTranscriptChanged(_ on: Bool) {
+        guard recorder != nil else { return }
+        if on { startLive(fromNow: true) } else { LiveSession.shared.pause() }
     }
 
     /// With "Name Meetings from your calendar" on, titles a just-recorded Meeting after the event it was part of,

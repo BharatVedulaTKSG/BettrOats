@@ -8,7 +8,7 @@ usage: oats transcribe <audio> [<system-audio>] [--language <code>] > meeting.md
        oats process <meeting-id> [--notes-folder <dir>]
        oats notes <meeting>
        oats record [--fake-source] [--seconds <n>] [--notes-folder <dir>]
-       oats live <meeting-id>
+       oats live <meeting-id> [--from-end]
        oats recover [--notes-folder <dir>]
        oats download
        oats calls
@@ -99,7 +99,8 @@ do {
         let source: any CaptureSource = args.contains("--fake-source") ? ToneSource() : LiveCapture(onProblem: log)
         try await recordCommand(source: source, seconds: seconds, language: settings.load().meetingLanguage, options: options)
     case ("calls", 1): callsCommand()
-    case ("live", 2): try await liveCommand(args[1], language: settings.load().meetingLanguage) // the app's live preview child
+    case ("live", 2...3): // the app's live preview child
+        try await liveCommand(args[1], language: settings.load().meetingLanguage, fromEnd: args.contains("--from-end"))
     default:
         FileHandle.standardError.write(Data("\(usage)\n".utf8))
         exit(2)

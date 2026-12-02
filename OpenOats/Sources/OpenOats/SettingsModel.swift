@@ -17,6 +17,7 @@ final class SettingsModel: ObservableObject {
             if settings.notes != oldValue.notes { notesTest = nil }
             if settings.transcription != oldValue.transcription { transcriptionTest = nil }
             if settings.askToRecordCalls != oldValue.askToRecordCalls { AppModel.shared.watchCalls() }
+            if settings.liveTranscript != oldValue.liveTranscript { AppModel.shared.liveTranscriptChanged(settings.liveTranscript) }
         }
     }
     @Published var hotkey = Hotkey.saved { didSet { Hotkey.saved = hotkey } }

@@ -62,6 +62,13 @@ public struct TrackTail: Sendable {
 
     public init(url: URL) { self.url = url }
 
+    /// Skips everything written so far (live transcript turned back on mid-Meeting). Returns the samples skipped.
+    public mutating func skipToEnd() -> Int {
+        let size = ((try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? UInt64) ?? nil) ?? 0
+        offset = size - size % 2
+        return Int(offset / 2)
+    }
+
     /// Samples in [-1, 1] appended since the last call; empty when nothing new (or the file isn't there yet).
     public mutating func readNew() -> [Float] {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return [] }

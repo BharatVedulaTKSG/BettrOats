@@ -48,6 +48,11 @@ public final class LiveTranscriber: @unchecked Sendable {
         return LiveTranscriber(vad: vad, asr: asr)
     }
 
+    /// Starts a track `sample` samples into the Meeting, so line times stay right when audio before it is skipped.
+    public func start(at sample: Int, track: Track) {
+        tracks[track]?.processed = sample
+    }
+
     /// Runs new samples of one track through the VAD. Returns the finals of every segment that ended, then a partial
     /// for the segment still open (if it has grown enough since the last one).
     public func feed(_ samples: [Float], track: Track) async -> [LiveLine] {

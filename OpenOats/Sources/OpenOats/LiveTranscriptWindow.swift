@@ -15,6 +15,8 @@ final class LiveSession: ObservableObject {
     @Published private(set) var meetingID: String?
     @Published private(set) var startedAt: Date?
     @Published private(set) var running = false
+    /// Turned off with the switch during a recording (before a screen share, say); lines stop until it's on again.
+    @Published private(set) var paused = false
 
     private var child: Process?
     private var buffer = Data()
@@ -26,6 +28,7 @@ final class LiveSession: ObservableObject {
         finals = folder.readLiveLines()
         partials = [:]
         problem = nil
+        paused = false
         meetingID = folder.id
         self.startedAt = startedAt
         let output = Pipe(), errors = Pipe()
@@ -40,7 +43,7 @@ final class LiveSession: ObservableObject {
             let message = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
                 .split(separator: "\n").last.map { $0.replacingOccurrences(of: "oats: ", with: "") }
             output.fileHandleForReading.readabilityHandler = nil
-            Task { @MainActor in LiveSession.shared.ended(failed ? message ?? "The live transcript stopped." : nil) }
+            Task { @MainActor in LiveSession.shared.ended(process, failed ? message ?? "The live transcript stopped." : nil) }
         }
         do {
             try process.run()
@@ -54,6 +57,7 @@ final class LiveSession: ObservableObject {
     /// At Stop: the child exits on its own once the Meeting leaves `recording`, after its last lines. It's killed only
     /// if it hangs, so Processing gets the Neural Engine.
     func finish() {
+        paused = false
         guard let child else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak child] in
             if child?.isRunning == true { child?.terminate() }
@@ -64,6 +68,13 @@ final class LiveSession: ObservableObject {
         child?.terminate()
         child = nil
         running = false
+    }
+
+    /// The switch went off mid-recording: stop transcribing now, keep what's shown.
+    func pause() {
+        stop()
+        partials = [:]
+        paused = true
     }
 
     static let shared = LiveSession()
@@ -87,7 +98,9 @@ final class LiveSession: ObservableObject {
         }
     }
 
-    private func ended(_ problem: String?) {
+    /// A child that was replaced (paused, then on again) may report after its successor started; that's ignored.
+    private func ended(_ process: Process, _ problem: String?) {
+        guard child == nil || child === process else { return }
         child = nil
         running = false
         partials = [:]
@@ -119,6 +132,7 @@ struct LiveTranscriptWindow: View {
         }
         .frame(minWidth: 420, minHeight: 320)
         .background(Theme.canvas)
+        .background(HiddenFromCapture())
     }
 
     private var header: some View {
@@ -126,6 +140,11 @@ struct LiveTranscriptWindow: View {
             if session.running {
                 LiveDot()
                 Text("Live").font(Theme.eyebrow).textCase(.uppercase).tracking(0.6).foregroundStyle(Theme.recording)
+            } else if session.paused {
+                Image(systemName: "pause.fill").foregroundStyle(Theme.ink2).accessibilityHidden(true)
+                Text("Paused").font(Theme.eyebrow).textCase(.uppercase).tracking(0.6).foregroundStyle(Theme.ink2)
+                Button("Resume") { SettingsModel.shared.settings.liveTranscript = true }
+                    .buttonStyle(PillButtonStyle(tint: Theme.accent, filled: false))
             } else {
                 Text(session.finals.isEmpty ? "Live transcript" : "Recording ended")
                     .font(Theme.eyebrow).textCase(.uppercase).tracking(0.6).foregroundStyle(Theme.ink2)
@@ -227,6 +246,20 @@ private struct LiveRow: View {
 
     static func time(_ seconds: TimeInterval) -> String {
         Duration.seconds(seconds).formatted(.time(pattern: seconds >= 3600 ? .hourMinuteSecond : .minuteSecond))
+    }
+}
+
+/// Asks macOS to leave this window out of screen captures and shares (`NSWindow.sharingType = .none`). Apps that capture
+/// with ScreenCaptureKit on macOS 15 and later can still include it, which is why the menu bar switch exists.
+private struct HiddenFromCapture: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { Accessor() }
+    func updateNSView(_ view: NSView, context: Context) {}
+
+    final class Accessor: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            window?.sharingType = .none
+        }
     }
 }
 
