@@ -1,3 +1,21 @@
+> [!IMPORTANT]
+> **This is a private fork of [yazinsai/OpenOats](https://github.com/yazinsai/OpenOats)**, the open-source meeting
+> recorder by the OpenOats contributors, used under its [MIT License](LICENSE) (unchanged). The upstream history is kept
+> intact; everything after upstream commit `c7661f1` on the `live-transcript` branch is this fork's work.
+>
+> **What this fork adds** (version `2.2.0-live`):
+> - **Live transcript** while recording, on-device with Parakeet ([ADR 0007](docs/adr/0007-live-transcript-is-a-preview.md)),
+>   shown as movie-style **subtitles** (older lines blur away) or in a window, styled in Settings → Live.
+> - A **menu bar switch** to turn the live transcript off and on mid-call (before a screen share, say).
+> - A choice of **on-device model**: Automatic, Parakeet v3, Parakeet v2, Parakeet 110M or Whisper large-v3-turbo.
+> - **Stops recording when the call ends**, however it was started.
+> - **Teams call titles** read from the Teams call window ("Weekly Status", "Call with Jane Doe").
+> - A Control Center-style **glass menu bar panel**, and SF Pro throughout.
+> - **No automatic updates**: upstream's update feed would replace this build with one without these features.
+>
+> Upstream changes are pulled from the `upstream` remote (`git fetch upstream && git merge upstream/main`).
+> The rest of this README is upstream's and describes upstream OpenOats.
+
 <p align="center">
   <img src="OpenOats/Sources/OpenOats/Assets/AppIcon.png" width="88" alt="" />
 </p>
