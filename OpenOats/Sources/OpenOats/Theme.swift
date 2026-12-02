@@ -42,18 +42,18 @@ enum Theme {
         return NSColor(srgbRed: f(0), green: f(8), blue: f(4), alpha: 1)
     }
 
-    // MARK: Type. 11 · 12 · 13 · 15 · 17 · 22 · 28. UI in SF Pro, titles in New York, times in SF Mono / Rounded.
+    // MARK: Type. 11 · 12 · 13 · 15 · 17 · 22 · 28. Everything in SF Pro; times use its tabular (monospaced) digits.
     static let caption = Font.system(size: 11)
     static let eyebrow = Font.system(size: 11, weight: .semibold)
     static let meta = Font.system(size: 12)
     static let ui = Font.system(size: 13)
     static let uiStrong = Font.system(size: 13, weight: .semibold)
     static let reading = Font.system(size: 15)
-    static let heading = Font.system(size: 17, weight: .semibold, design: .serif)
-    static let display = Font.system(size: 22, weight: .semibold, design: .serif)
-    static let title = Font.system(size: 28, weight: .semibold, design: .serif)
-    static let clock = Font.system(size: 28, weight: .medium, design: .rounded).monospacedDigit()
-    static let mono = Font.system(size: 11, design: .monospaced)
+    static let heading = Font.system(size: 17, weight: .semibold)
+    static let display = Font.system(size: 22, weight: .semibold)
+    static let title = Font.system(size: 28, weight: .semibold)
+    static let clock = Font.system(size: 28, weight: .medium).monospacedDigit()
+    static let mono = Font.system(size: 11).monospacedDigit()
 
     // MARK: Space 4 · 8 · 12 · 16 · 24 · 32 · 48 · 64. Radii 6 · 10 · 14 (continuous).
     static let s1: CGFloat = 4, s2: CGFloat = 8, s3: CGFloat = 12, s4: CGFloat = 16
