@@ -17,6 +17,8 @@ final class LiveSession: ObservableObject {
     @Published private(set) var running = false
     /// Turned off with the switch during a recording (before a screen share, say); lines stop until it's on again.
     @Published private(set) var paused = false
+    /// When the last line arrived or changed; the subtitles fade out after a stretch of silence.
+    @Published private(set) var lastLineAt = Date.distantPast
 
     private var child: Process?
     private var buffer = Data()
@@ -89,6 +91,7 @@ final class LiveSession: ObservableObject {
     }
 
     private func apply(_ line: LiveLine) {
+        lastLineAt = Date()
         switch line.kind {
         case .partial:
             partials[line.track] = line

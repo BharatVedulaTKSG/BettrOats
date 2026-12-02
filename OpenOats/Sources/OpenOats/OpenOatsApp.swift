@@ -116,6 +116,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     @MainActor func applicationDidFinishLaunching(_ notification: Notification) {
         Dock.follow()
         HotkeyMonitor.register(Hotkey.saved)
+        SubtitleOverlay.shared.follow()
         Updater.shared.start()
     }
 
