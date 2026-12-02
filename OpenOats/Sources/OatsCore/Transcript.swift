@@ -23,9 +23,10 @@ enum TranscriptMerge {
     /// Share of a mic segment's words found in overlapping Them speech above which it is echo.
     static let echoOverlap = 0.6
 
-    static func merge(mic: [TimedSegment], system: [TimedSegment]) -> [Turn] {
+    /// `them` labels each System-track segment (a speaker's name or "Speaker N" once voices are separated).
+    static func merge(mic: [TimedSegment], system: [TimedSegment], them label: (TimedSegment) -> String = { _ in "Them" }) -> [Turn] {
         let you = mic.filter { !isEcho($0, of: system) }.map { ($0, "You") }
-        let them = system.map { ($0, "Them") }
+        let them = system.map { ($0, label($0)) }
         return join((you + them).sorted { $0.0.start < $1.0.start })
     }
 

@@ -298,6 +298,8 @@ struct MeetingDetail<Actions: View>: View {
     @ViewBuilder let actions: () -> Actions
     /// The Meeting file, read once per file and state change rather than on every render.
     @State private var file: MeetingFileView?
+    /// Bumped after renaming a speaker, to load the rewritten Meeting file.
+    @State private var fileVersion = 0
     @State private var draft = ""
     @State private var copied = false
     @FocusState private var titleFocused: Bool
@@ -324,13 +326,30 @@ struct MeetingDetail<Actions: View>: View {
         .overlay(alignment: .topTrailing) { toolbar.padding(.top, Theme.s3).padding(.trailing, Theme.s4) }
         .animation(Theme.gentle, value: entry.state)
         .animation(Theme.gentle, value: file == nil)
-        .task(id: entry) {
-            file = entry.meetingFile.flatMap { try? String(contentsOf: $0, encoding: .utf8) }.map { MeetingFileView(markdown: $0, title: entry.title) }
+        .task(id: "\(entry.id)|\(entry.meetingFile?.path ?? "")|\(fileVersion)") {
+            let menu = speakerMenu
+            file = entry.meetingFile.flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+                .map { MeetingFileView(markdown: $0, title: entry.title, speakerMenu: menu) }
         }
         .onChange(of: renaming, initial: true) { _, on in
             guard on else { return }
             draft = entry.title
             DispatchQueue.main.async { titleFocused = true }
+        }
+    }
+
+    /// Names to offer for a speaker: the people Teams showed in this call, then voices you've named before.
+    private var speakerMenu: MeetingFileView.SpeakerMenu? {
+        guard let folder = entry.folder, !entry.isBusy, entry.state == .done else { return nil }
+        let teams = folder.teamsParticipants()
+        let known = VoiceBook.load().voices.keys.sorted().filter { !teams.contains($0) }
+        return MeetingFileView.SpeakerMenu(names: teams + known) { old, new in
+            do {
+                try Processing.renameSpeaker(folder, from: old, to: new, voiceBookURL: VoiceBook.defaultURL)
+                fileVersion += 1
+            } catch {
+                Notifier.post("Couldn't rename \(old)", error.localizedDescription)
+            }
         }
     }
 

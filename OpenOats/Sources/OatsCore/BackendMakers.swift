@@ -35,6 +35,8 @@ public struct BackendSetup<Kind: Sendable>: Sendable {
 public struct BackendMakers: Sendable {
     public var transcription: [TranscriptionBackendType: @Sendable (BackendSetup<TranscriptionBackendType>) -> any TranscriptionBackend]
     public var notes: [NotesBackendType: @Sendable (BackendSetup<NotesBackendType>) -> any NotesBackend]
+    /// Splits the System track into voices; nil where the speech models aren't linked (the app itself).
+    public var separator: (@Sendable () -> any SpeakerSeparator)?
 
     public init(transcription: [TranscriptionBackendType: @Sendable (BackendSetup<TranscriptionBackendType>) -> any TranscriptionBackend] = [:],
                 notes: [NotesBackendType: @Sendable (BackendSetup<NotesBackendType>) -> any NotesBackend] = [:]) {

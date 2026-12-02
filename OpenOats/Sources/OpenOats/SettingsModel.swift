@@ -31,6 +31,19 @@ final class SettingsModel: ObservableObject {
     @Published private(set) var calendarAllowed = CalendarTitles.allowed
     @Published private(set) var calendarDenied = CalendarTitles.denied
     private var monitor: Any?
+    @Published private(set) var rememberedVoices = VoiceBook.load().voices.count
+
+    /// Deletes every remembered voice (after asking).
+    func forgetVoices() {
+        let alert = NSAlert()
+        alert.messageText = "Forget \(rememberedVoices) remembered voice\(rememberedVoices == 1 ? "" : "s")?"
+        alert.informativeText = "OpenOats will no longer recognise these people by their voice. Names already in your Meetings stay."
+        alert.addButton(withTitle: "Forget All")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        try? VoiceBook().save()
+        rememberedVoices = 0
+    }
 
     /// Parakeet's languages plus common Whisper ones; "" = the system language.
     let languages = ["ar", "bg", "cs", "da", "de", "el", "en", "es", "et", "fa", "fi", "fr", "he", "hi", "hr", "hu", "id", "it", "ja",

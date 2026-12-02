@@ -1,3 +1,4 @@
+import AppKit
 import OatsCore
 import SwiftUI
 
@@ -10,11 +11,20 @@ struct MeetingFileView: View {
         case transcript, turn(String, String?, String, continued: Bool)
     }
 
-    let blocks: [Block]
-
-    init(markdown: String, title: String) {
-        blocks = Self.parse(markdown).filter { $0 != .heading(1, title) }
+    /// Renaming a speaker from their label: the names to offer, and what renaming does.
+    struct SpeakerMenu {
+        var names: [String]
+        var rename: (_ from: String, _ to: String) -> Void
     }
+
+    let blocks: [Block]
+    var speakerMenu: SpeakerMenu?
+
+    init(markdown: String, title: String, speakerMenu: SpeakerMenu? = nil) {
+        blocks = Self.parse(markdown).filter { $0 != .heading(1, title) }
+        self.speakerMenu = speakerMenu
+    }
+
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 0) {
@@ -88,7 +98,26 @@ struct MeetingFileView: View {
                     .accessibilityLabel("At \(time)")
                 VStack(alignment: .leading, spacing: Theme.s1) {
                     if let speaker, !continued {
-                        Text(speaker).font(Theme.eyebrow).textCase(.uppercase).tracking(0.6).foregroundStyle(Self.color(speaker))
+                        if let menu = speakerMenu, speaker != "You" {
+                            Menu {
+                                ForEach(menu.names.filter { $0 != speaker }, id: \.self) { name in
+                                    Button(name) { menu.rename(speaker, name) }
+                                }
+                                if !menu.names.isEmpty { Divider() }
+                                Button("Other Name…") { if let name = Self.askName(for: speaker) { menu.rename(speaker, name) } }
+                            } label: {
+                                HStack(spacing: 3) {
+                                    Text(speaker).font(Theme.eyebrow).textCase(.uppercase).tracking(0.6)
+                                    Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).opacity(0.6)
+                                }
+                                .foregroundStyle(Self.color(speaker))
+                            }
+                            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                            .help("Who is this? Renaming fixes every line of theirs and remembers their voice.")
+                            .accessibilityLabel("\(speaker), rename")
+                        } else {
+                            Text(speaker).font(Theme.eyebrow).textCase(.uppercase).tracking(0.6).foregroundStyle(Self.color(speaker))
+                        }
                     }
                     Text(Self.inline(text)).font(Theme.reading).foregroundStyle(Theme.ink).lineSpacing(5)
                 }
@@ -98,8 +127,25 @@ struct MeetingFileView: View {
         }
     }
 
+    /// You in moss; everyone on the other side (Them, a name, Speaker N) in blue.
     static func color(_ speaker: String) -> Color {
-        speaker == "You" ? Theme.accent : speaker == "Them" ? Theme.them : Theme.ink2
+        speaker == "You" ? Theme.accent : speaker == "Speaker" ? Theme.ink2 : Theme.them
+    }
+
+    /// "Who is Speaker 2?" with a text field; nil when cancelled or empty.
+    @MainActor static func askName(for speaker: String) -> String? {
+        let alert = NSAlert()
+        alert.messageText = "Who is \(speaker)?"
+        alert.informativeText = "Every line of theirs in this Meeting is renamed, and their voice is remembered for next time."
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        field.placeholderString = "Name"
+        alert.accessoryView = field
+        alert.addButton(withTitle: "Rename")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = field
+        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+        let name = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? nil : name
     }
 
     /// `00:05:23` → `05:23`; hours stay when there are any.

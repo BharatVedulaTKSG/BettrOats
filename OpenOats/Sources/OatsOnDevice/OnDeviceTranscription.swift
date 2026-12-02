@@ -184,6 +184,7 @@ extension BackendMakers {
     public static func withOnDevice(progress: (@Sendable (Double) -> Void)? = nil) -> BackendMakers {
         var makers = builtIn
         makers.transcription[.onDevice] = { setup in OnDeviceTranscription(choice: setup.model, progress: progress) }
+        makers.separator = { OnDeviceSpeakers() }
         return makers
     }
 }

@@ -3,7 +3,7 @@ import Foundation
 /// The status document `meeting.json` in every Meeting folder.
 public struct MeetingStatus: Codable, Sendable, Equatable {
     public enum State: String, Codable, Sendable { case recording, processing, needsAttention = "needs-attention", done }
-    public enum Step: String, Codable, Sendable { case transcribe, merge, notes }
+    public enum Step: String, Codable, Sendable { case transcribe, speakers, merge, notes }
 
     public var state: State
     public var startedAt: Date
@@ -22,6 +22,9 @@ public struct MeetingStatus: Codable, Sendable, Equatable {
     public var meetingFileHash: String?
     /// Set by Rename or from the calendar event at Stop; wins over the Notes title when the Meeting file is written again.
     public var title: String?
+    /// Names of the separated voices ("S1" → "Jane Doe"), from `SpeakerNaming` or set by you; unnamed voices are
+    /// "Speaker N" in the Transcript.
+    public var speakerNames: [String: String]?
 
     public init(state: State, startedAt: Date, language: String? = nil) {
         self.state = state
@@ -101,7 +104,7 @@ public struct MeetingFolder: Sendable, Hashable {
     public var isBusy: Bool { FileManager.default.fileExists(atPath: url.path) && MeetingLock(url) == nil }
 
     /// Audio files of a track, whatever the extension.
-    func trackFiles(_ track: Track) -> [URL] {
+    public func trackFiles(_ track: Track) -> [URL] {
         let files = (try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil)) ?? []
         return files.filter { $0.deletingPathExtension().lastPathComponent == track.rawValue && $0.pathExtension != "json" }
             .sorted { ($0.pathExtension == "pcm" ? 0 : 1) < ($1.pathExtension == "pcm" ? 0 : 1) }

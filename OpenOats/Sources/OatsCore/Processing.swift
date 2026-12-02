@@ -47,16 +47,22 @@ public struct ProcessingOptions: Sendable {
     public var keepAudio: Bool
     /// Run the Mic track through `EchoGate` (against the System track) before transcribing it.
     public var removeEcho: Bool
+    /// Splits Them into voices and names them (`SpeakerNaming`); nil keeps "Them".
+    public var separator: (any SpeakerSeparator)?
+    /// Remembered voices to recognise and learn from; nil = don't use or change them.
+    public var voiceBookURL: URL?
 
     public init(transcription: any TranscriptionBackend, notes: (any NotesBackend)? = nil,
                 notesStep: @escaping NotesStep = Processing.defaultNotesStep, notesFolder: URL, keepAudio: Bool = true,
-                removeEcho: Bool = false) {
+                removeEcho: Bool = false, separator: (any SpeakerSeparator)? = nil, voiceBookURL: URL? = nil) {
         self.transcription = transcription
         self.notes = notes
         self.notesStep = notesStep
         self.notesFolder = notesFolder
         self.keepAudio = keepAudio
         self.removeEcho = removeEcho
+        self.separator = separator
+        self.voiceBookURL = voiceBookURL
     }
 }
 
@@ -120,11 +126,14 @@ public enum Processing {
                     $0.completedSteps.append(.transcribe)
                 }
             }
+            if !status.completedSteps.contains(.speakers) {
+                if let separator = options.separator, !folder.isMixed, let system = folder.trackFiles(.system).first {
+                    status = try await separateSpeakers(folder, audio: system, separator: separator, voiceBookURL: options.voiceBookURL)
+                }
+                status = try folder.updateStatus { $0.completedSteps.append(.speakers) }
+            }
             if !status.completedSteps.contains(.merge) {
-                let segments = { (track: Track) in folder.readCheckpoint(track.rawValue, as: [TimedSegment].self) ?? [] }
-                let turns = folder.isMixed
-                    ? TranscriptMerge.mixed(segments(.mixed), separatesSpeakers: options.transcription.separatesSpeakers)
-                    : TranscriptMerge.merge(mic: segments(.mic), system: segments(.system))
+                let turns = try mergedTurns(folder, transcription: options.transcription)
                 try folder.writeCheckpoint("transcript", turns)
                 status = try folder.updateStatus { $0.completedSteps.append(.merge) }
             }
@@ -161,13 +170,88 @@ public enum Processing {
     }
 
     /// Clears all checkpoints so the next run starts over (e.g. with a different backend); the Meeting file is kept.
+    /// Voices are separated again, so their names are re-derived (remembered voices bring back the ones you named).
     public static func prepareReprocess(_ folder: MeetingFolder) throws {
-        for name in Track.allCases.map(\.rawValue) + ["transcript", "notes"] {
+        for name in Track.allCases.map(\.rawValue) + ["speakers", "transcript", "notes"] {
             try? FileManager.default.removeItem(at: folder.checkpointURL(name))
         }
         try folder.updateStatus {
             $0.completedSteps = []
+            $0.speakerNames = nil
             $0.state = .processing
+        }
+    }
+
+    /// The Transcript's turns from the checkpoints: You, and Them split into named voices when they were separated.
+    static func mergedTurns(_ folder: MeetingFolder, transcription: any TranscriptionBackend) throws -> [Turn] {
+        let segments = { (track: Track) in folder.readCheckpoint(track.rawValue, as: [TimedSegment].self) ?? [] }
+        if folder.isMixed { return TranscriptMerge.mixed(segments(.mixed), separatesSpeakers: transcription.separatesSpeakers) }
+        guard let separation = folder.readCheckpoint("speakers", as: SpeakerSeparation.self), !separation.spans.isEmpty else {
+            return TranscriptMerge.merge(mic: segments(.mic), system: segments(.system))
+        }
+        let labels = SpeakerNaming.labels(separation, names: try folder.readStatus().speakerNames ?? [:])
+        return TranscriptMerge.merge(mic: segments(.mic), system: segments(.system)) { segment in
+            separation.speaker(from: segment.start, to: segment.end).flatMap { labels[$0] } ?? "Them"
+        }
+    }
+
+    /// Separates the System track into voices and names them. A failure (no model, too little audio) leaves "Them":
+    /// the Meeting file must never be lost to it.
+    static func separateSpeakers(_ folder: MeetingFolder, audio: URL, separator: any SpeakerSeparator,
+                                 voiceBookURL: URL?) async throws -> MeetingStatus {
+        defer { Task { await separator.unload() } }
+        guard let separation = try? await separator.separate(audio), separation.speakers.count >= 1 else { return try folder.readStatus() }
+        try folder.writeCheckpoint("speakers", separation)
+        var book = voiceBookURL.map(VoiceBook.load) ?? VoiceBook()
+        let guesses = SpeakerNaming.guess(separation, signals: folder.readTeamsSignals(), voices: book)
+        // Confident names teach the voice book, so the same people are recognised in later Meetings.
+        if let voiceBookURL {
+            for (voice, guess) in guesses where guess.confidence >= 0.8 {
+                if let embedding = separation.voices[voice] { book.learn(guess.name, embedding) }
+            }
+            try? book.save(voiceBookURL)
+        }
+        return try folder.updateStatus { status in
+            var names = status.speakerNames ?? [:]
+            for (voice, guess) in guesses where names[voice] == nil { names[voice] = guess.name }
+            status.speakerNames = names.isEmpty ? nil : names
+        }
+    }
+
+    /// Renames a speaker in a processed Meeting ("Speaker 2" → "Jane Doe", or one name to another): the Meeting
+    /// file's lines and participants, the checkpoints, and the voice book (so the voice is recognised next time).
+    public static func renameSpeaker(_ folder: MeetingFolder, from old: String, to new: String, voiceBookURL: URL?) throws {
+        let new = new.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !new.isEmpty, new != old, old != "You" else { return }
+        let lock = try folder.lock()
+        defer { withExtendedLifetime(lock) {} }
+        let separation = folder.readCheckpoint("speakers", as: SpeakerSeparation.self)
+        var status = try folder.readStatus()
+        let labels = separation.map { SpeakerNaming.labels($0, names: status.speakerNames ?? [:]) } ?? [:]
+        if let voice = labels.first(where: { $0.value == old })?.key {
+            var names = status.speakerNames ?? [:]
+            names[voice] = new
+            status = try folder.updateStatus { $0.speakerNames = names }
+            if let voiceBookURL, let embedding = separation?.voices[voice] {
+                var book = VoiceBook.load(voiceBookURL)
+                book.learn(new, embedding)
+                try? book.save(voiceBookURL)
+            }
+        }
+        func relabel(_ turns: [Turn]) -> [Turn] { turns.map { var t = $0; if t.speaker == old { t.speaker = new }; return t } }
+        if let turns = folder.readCheckpoint("transcript", as: [Turn].self) { try folder.writeCheckpoint("transcript", relabel(turns)) }
+        if var notes = folder.readCheckpoint("notes", as: Notes.self), let turns = notes.turns {
+            notes.turns = relabel(turns)
+            try folder.writeCheckpoint("notes", notes)
+        }
+        guard let path = status.meetingFile, let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else { return }
+        let renamed = Data(String(decoding: data, as: UTF8.self).components(separatedBy: "\n").map { line in
+            if line == "  - \(old)" { return "  - \(new)" }
+            return line.replacingOccurrences(of: "] **\(old):**", with: "] **\(new):**")
+        }.joined(separator: "\n").utf8)
+        try renamed.write(to: URL(fileURLWithPath: path), options: .atomic)
+        _ = try folder.updateStatus {
+            if $0.meetingFileHash == MeetingFileWriter.hash(data) { $0.meetingFileHash = MeetingFileWriter.hash(renamed) }
         }
     }
 

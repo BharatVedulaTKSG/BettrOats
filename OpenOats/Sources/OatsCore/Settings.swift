@@ -156,7 +156,8 @@ public struct SettingsStore: @unchecked Sendable {
         return ProcessingOptions(
             transcription: transcriptionBackend(s.transcription), notes: notesBackend(s.notes),
             notesStep: NotesWriter.step(prompt: s.notesPrompt ?? NotesWriter.defaultPrompt, vocabulary: s.vocabulary),
-            notesFolder: s.notesFolder, keepAudio: !s.deleteAudioAfterProcessing, removeEcho: s.echoCancellation
+            notesFolder: s.notesFolder, keepAudio: !s.deleteAudioAfterProcessing, removeEcho: s.echoCancellation,
+            separator: s.separateSpeakers ? makers.separator?() : nil, voiceBookURL: VoiceBook.defaultURL
         )
     }
 

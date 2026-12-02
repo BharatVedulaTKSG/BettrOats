@@ -68,6 +68,28 @@ struct GeneralTab: View {
                     .foregroundStyle(.secondary)
             }
             Section {
+                Toggle("Split the other side into speakers after the call", isOn: $model.settings.separateSpeakers)
+                    .accessibilityIdentifier("settings.separateSpeakers")
+                Toggle("Name them from Teams: who's in the call and unmuted", isOn: $model.settings.teamsSpeakerNames)
+                    .disabled(!model.settings.separateSpeakers)
+                Toggle("Also use Teams' speaking ring", isOn: $model.settings.teamsSpeakingRing)
+                    .disabled(!model.settings.separateSpeakers || !model.settings.teamsSpeakerNames)
+                if model.settings.teamsSpeakingRing, !TeamsRing.allowed {
+                    LabeledContent("Needs Screen Recording permission to see the ring.") {
+                        Button("Open System Settings") { NSWorkspace.shared.open(TeamsRing.privacySettings) }
+                    }
+                }
+                LabeledContent("Remembered voices: \(model.rememberedVoices)") {
+                    Button("Forget All…", role: .destructive) { model.forgetVoices() }.disabled(model.rememberedVoices == 0)
+                }
+            } header: { Text("Speakers") } footer: {
+                Text("After a call, the other side is split into voices on this Mac and named from what Teams showed: who was "
+                    + "in the call, who was unmuted while each voice spoke, and the speaking ring around their tile (read from "
+                    + "the Teams window only, never saved). Unclear voices stay \"Speaker 1\", \"Speaker 2\"; click a name in "
+                    + "a Meeting to correct it. Voices you name are remembered on this Mac to recognise people next time.")
+                    .foregroundStyle(.secondary)
+            }
+            Section {
                 Toggle("Name Teams calls from the Teams window", isOn: $model.settings.titleFromTeams)
                     .accessibilityIdentifier("settings.titleFromTeams")
                 if model.settings.titleFromTeams, !TeamsWindows.allowed {
