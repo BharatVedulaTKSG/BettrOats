@@ -1,0 +1,145 @@
+import FluidAudio
+import Foundation
+import OatsCore
+
+/// The live preview (ADR 0007): Silero VAD cuts each track into speech segments, Parakeet v3 transcribes them.
+/// Feed it samples per track as they arrive; it returns the partial and final lines to show.
+/// Not thread-safe: `oats live` drives it from one task.
+public final class LiveTranscriber: @unchecked Sendable {
+    /// Silero VAD's chunk: 256 ms at 16 kHz.
+    static let chunk = VadManager.chunkSize
+    /// Parakeet needs at least 1 s; shorter speech is padded with silence.
+    static let minimumSamples = 16_000
+    /// Continuous speech is cut into finals this long, so a monologue still shows up.
+    static let maximumSamples = 12 * 16_000
+    /// Speech kept from before VAD fires, so first syllables aren't clipped.
+    static let prerollChunks = 2
+    /// How often an open segment is re-transcribed as a partial, in samples of new speech.
+    static let partialSpacing = 16_000
+
+    private struct TrackState {
+        var vad = VadStreamState.initial()
+        var pending: [Float] = []
+        /// Samples of this track already run through the VAD.
+        var processed = 0
+        var speech: [Float] = []
+        var speechStart: Int?
+        var recent: [[Float]] = []
+        var lastPartialAt = 0
+    }
+
+    private let vad: VadManager
+    private let asr: AsrManager
+    private var tracks: [Track: TrackState] = [.mic: TrackState(), .system: TrackState()]
+
+    private init(vad: VadManager, asr: AsrManager) {
+        self.vad = vad
+        self.asr = asr
+    }
+
+    /// Loads Silero VAD and Parakeet v3, downloading either if missing. Throws for a language Parakeet doesn't cover.
+    public static func load(language: String?, modelsRoot: URL = OnDeviceTranscription.defaultModelsRoot) async throws -> LiveTranscriber {
+        let onDevice = OnDeviceTranscription(language: language, modelsRoot: modelsRoot)
+        guard onDevice.model == .parakeet else { throw LiveError.unsupportedLanguage(onDevice.language) }
+        try await onDevice.download()
+        let vad = try await VadManager(config: .default, modelDirectory: modelsRoot.appendingPathComponent("vad"))
+        let asr = AsrManager(config: .default)
+        try await asr.loadModels(try await AsrModels.load(from: onDevice.parakeetDirectory, version: .v3))
+        return LiveTranscriber(vad: vad, asr: asr)
+    }
+
+    /// Runs new samples of one track through the VAD. Returns the finals of every segment that ended, then a partial
+    /// for the segment still open (if it has grown enough since the last one).
+    public func feed(_ samples: [Float], track: Track) async -> [LiveLine] {
+        guard var state = tracks[track] else { return [] }
+        defer { tracks[track] = state }
+        var out: [LiveLine] = []
+        state.pending += samples
+        var read = 0
+        while state.pending.count - read >= Self.chunk {
+            let chunk = Array(state.pending[read..<read + Self.chunk])
+            read += Self.chunk
+            let chunkStart = state.processed
+            state.processed += Self.chunk
+            guard let result = try? await vad.processStreamingChunk(chunk, state: state.vad, config: .default) else { continue }
+            state.vad = result.state
+            let speaking = state.speechStart != nil
+            switch result.event?.kind {
+            case .speechStart where !speaking:
+                let preroll = state.recent.suffix(Self.prerollChunks).flatMap { $0 }
+                state.speech = preroll + chunk
+                state.speechStart = max(0, chunkStart - preroll.count)
+                state.lastPartialAt = 0
+            case .speechEnd where speaking:
+                state.speech += chunk
+                if let line = await finish(&state, track: track) { out.append(line) }
+            default:
+                if speaking {
+                    state.speech += chunk
+                    if state.speech.count >= Self.maximumSamples, let line = await finish(&state, track: track, keepGoing: true) {
+                        out.append(line)
+                    }
+                } else {
+                    state.recent.append(chunk)
+                    if state.recent.count > Self.prerollChunks { state.recent.removeFirst() }
+                }
+            }
+        }
+        state.pending.removeFirst(read)
+        if let start = state.speechStart, state.speech.count >= Self.minimumSamples,
+           state.speech.count - state.lastPartialAt >= Self.partialSpacing {
+            state.lastPartialAt = state.speech.count
+            let text = await transcribe(state.speech)
+            out.append(LiveLine(kind: .partial, track: track, start: seconds(start),
+                                end: seconds(start + state.speech.count), text: text))
+        }
+        return out
+    }
+
+    /// At Stop: the open segments of both tracks as finals.
+    public func flush() async -> [LiveLine] {
+        var out: [LiveLine] = []
+        for track in [Track.system, .mic] {
+            guard var state = tracks[track] else { continue }
+            if let line = await finish(&state, track: track) { out.append(line) }
+            tracks[track] = state
+        }
+        return out
+    }
+
+    public func unload() async {
+        await asr.cleanup()
+    }
+
+    /// Ends the open segment. With `keepGoing` (a cut in long speech) the next segment starts right after it.
+    private func finish(_ state: inout TrackState, track: Track, keepGoing: Bool = false) async -> LiveLine? {
+        guard let start = state.speechStart else { return nil }
+        let speech = state.speech
+        state.speech = []
+        state.lastPartialAt = 0
+        state.speechStart = keepGoing ? start + speech.count : nil
+        guard speech.count >= Self.minimumSamples / 2 else { return nil }
+        let text = await transcribe(speech)
+        guard !text.isEmpty else { return nil }
+        return LiveLine(kind: .final, track: track, start: seconds(start), end: seconds(start + speech.count), text: text)
+    }
+
+    private func transcribe(_ samples: [Float]) async -> String {
+        let audio = samples + [Float](repeating: 0, count: max(0, Self.minimumSamples - samples.count))
+        let text = (try? await asr.transcribe(audio, source: .system).text) ?? ""
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func seconds(_ samples: Int) -> TimeInterval { Double(samples) / TrackAudio.sampleRate }
+}
+
+public enum LiveError: LocalizedError {
+    case unsupportedLanguage(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case let .unsupportedLanguage(code):
+            "No live transcript for this language (\(code)): Parakeet doesn't cover it. The Meeting file is unaffected."
+        }
+    }
+}
