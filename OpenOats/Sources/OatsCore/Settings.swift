@@ -30,6 +30,12 @@ public struct Settings: Codable, Sendable, Equatable {
     public var echoCancellation = true
     /// While you're muted in a Teams call, the Mic track records silence.
     public var followTeamsMute = true
+    /// Split the other side into voices after the call and name them (Teams signals, remembered voices).
+    public var separateSpeakers = true
+    /// Log Teams' roster and mute states during a Teams recording, to name the voices.
+    public var teamsSpeakerNames = true
+    /// Also read Teams' speaking ring from the call window's pixels (needs Screen Recording).
+    public var teamsSpeakingRing = true
 
     public init() {}
 
@@ -52,6 +58,9 @@ public struct Settings: Codable, Sendable, Equatable {
         titleFromTeams = try c.decodeIfPresent(Bool.self, forKey: .titleFromTeams) ?? true
         echoCancellation = try c.decodeIfPresent(Bool.self, forKey: .echoCancellation) ?? true
         followTeamsMute = try c.decodeIfPresent(Bool.self, forKey: .followTeamsMute) ?? true
+        separateSpeakers = try c.decodeIfPresent(Bool.self, forKey: .separateSpeakers) ?? true
+        teamsSpeakerNames = try c.decodeIfPresent(Bool.self, forKey: .teamsSpeakerNames) ?? true
+        teamsSpeakingRing = try c.decodeIfPresent(Bool.self, forKey: .teamsSpeakingRing) ?? true
     }
 
     /// The language a new Meeting is recorded in.

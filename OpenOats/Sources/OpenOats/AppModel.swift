@@ -36,6 +36,10 @@ final class AppModel: ObservableObject {
     @Published private(set) var mutedInCall = false
     private var muteTimer: Timer?
     private let teamsMute = TeamsMute()
+    /// Once a second during a Teams recording: who is in the call, muted, and their speaking ring (`teams-signals.jsonl`).
+    private var signalTimer: Timer?
+    private let teamsRing = TeamsRing()
+    private var askedForScreenRecording = false
     private var teamsTitles: [String] = []
     private var askedForAccessibility = false
     private lazy var callWatcher: CallWatcher = CallWatcher { event in Task { @MainActor in AppModel.shared.handle(event) } }
@@ -197,6 +201,37 @@ final class AppModel: ObservableObject {
         muteTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in
             MainActor.assumeIsolated { AppModel.shared.followTeamsMute() }
         }
+        signalTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
+            MainActor.assumeIsolated { AppModel.shared.logTeamsSignals() }
+        }
+    }
+
+    /// For naming speakers after the call (`SpeakerNaming`): who Teams shows, who is muted, and how much of each tile's
+    /// border is the speaking ring (only with Screen Recording allowed and "Use the speaking ring" on).
+    private func logTeamsSignals() {
+        let s = settings.load()
+        guard s.teamsSpeakerNames, let recorder, let startedAt, TeamsWindows.allowed,
+              recordingCall?.id == "com.microsoft.teams2" || calls.contains(where: { $0.id == "com.microsoft.teams2" }),
+              let roster = TeamsRoster.read() else { return }
+        let t = Date().timeIntervalSince(startedAt)
+        let folder = recorder.folder
+        let me = roster.tiles.first { $0.isMe }?.name
+        func write(_ rings: [String: Double]) {
+            folder.appendTeamsSignal(TeamsSnapshot(t: t, people: roster.tiles.map {
+                TeamsSnapshot.Person(name: $0.name, muted: $0.muted, ring: rings[$0.name])
+            }, me: me))
+        }
+        guard s.teamsSpeakingRing else { return write([:]) }
+        if !TeamsRing.allowed {
+            if !askedForScreenRecording {
+                askedForScreenRecording = true
+                TeamsRing.requestAccess()
+            }
+            return write([:])
+        }
+        Task { @MainActor in
+            write(await AppModel.shared.teamsRing.measure(window: roster.window, frame: roster.frame, tiles: roster.tiles))
+        }
     }
 
     /// While recording a Teams Call with "Don't record me while muted" on, the Mic track follows Teams' mute button.
@@ -214,6 +249,8 @@ final class AppModel: ObservableObject {
         titleTimer = nil
         muteTimer?.invalidate()
         muteTimer = nil
+        signalTimer?.invalidate()
+        signalTimer = nil
         mutedInCall = false
         teamsMute.reset()
         recordingTitle = nil
@@ -221,7 +258,7 @@ final class AppModel: ObservableObject {
     }
 
     private func readTeamsTitle() {
-        guard settings.load().titleFromTeams || settings.load().followTeamsMute, let recorder,
+        guard settings.load().titleFromTeams || settings.load().followTeamsMute || settings.load().teamsSpeakerNames, let recorder,
               recordingCall?.id == "com.microsoft.teams2" || calls.contains(where: { $0.id == "com.microsoft.teams2" }) else { return }
         guard TeamsWindows.allowed else {
             if !askedForAccessibility {

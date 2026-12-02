@@ -45,6 +45,11 @@ func teamsCommand(all: Bool) throws {
         }
     }
     if printed == 0 { print("Nothing call-related found. Run it during a Teams call, with the call window open.") }
+    if let roster = TeamsRoster.read() {
+        let initials = { (name: String) in name.split(separator: " ").compactMap { $0.first.map(String.init) }.joined().uppercased() }
+        print("Roster (\(roster.tiles.count) tiles): " + roster.tiles.map { tile in
+            "\(tile.isMe ? "you" : initials(tile.name)) \(tile.muted.map { $0 ? "muted" : "unmuted" } ?? "?")" }.joined(separator: ", "))
+    }
     let muted = TeamsMute().read()
     print("Your mic in Teams: \(muted.map { $0 ? "muted" : "unmuted" } ?? "no call window found")")
 }

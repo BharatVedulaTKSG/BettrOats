@@ -114,3 +114,55 @@ public final class TeamsMute: @unchecked Sendable {
 enum CallTitleCheck {
     static func isCallWindow(_ title: String) -> Bool { CallTitle.from(teamsWindowTitles: [title]) != nil }
 }
+
+/// The people in a Teams call, from the participant tiles of its call window ("Jane Doe, …, muted, …"; your own tile
+/// starts "Myself video, <your name>"), with each tile's frame on screen (top-left origin), for the speaking-ring check.
+public enum TeamsRoster {
+    public struct Tile: Sendable, Equatable {
+        public var name: String
+        /// true "muted", false "Unmuted", nil when the tile says neither.
+        public var muted: Bool?
+        public var isMe: Bool
+        public var frame: CGRect
+    }
+
+    /// The call window's title and its tiles; nil without a call window (or the permission).
+    public static func read() -> (window: String, frame: CGRect, tiles: [Tile])? {
+        for (_, windows) in TeamsWindows.windowElements() {
+            for window in windows {
+                guard let title = TeamsWindows.string(window, kAXTitleAttribute), CallTitleCheck.isCallWindow(title) else { continue }
+                var tiles: [Tile] = []
+                TeamsWindows.walk(window, depth: 0, limit: 40) { element, _ in
+                    guard TeamsWindows.string(element, kAXRoleAttribute) == "AXMenuItem",
+                          let label = TeamsWindows.string(element, kAXDescriptionAttribute) ?? TeamsWindows.string(element, kAXTitleAttribute),
+                          let tile = parse(label, frame: frame(of: element) ?? .zero) else { return }
+                    tiles.append(tile)
+                }
+                if !tiles.isEmpty { return (title, frame(of: window) ?? .zero, tiles) }
+            }
+        }
+        return nil
+    }
+
+    static func parse(_ label: String, frame: CGRect) -> Tile? {
+        let parts = label.components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+        guard let first = parts.first, !first.isEmpty else { return nil }
+        let me = first.lowercased().hasPrefix("myself")
+        let name = me ? (parts.count > 1 ? parts[1] : "") : first
+        guard !name.isEmpty else { return nil }
+        let words = Set(parts.dropFirst().map { $0.lowercased() })
+        // Teams says "muted" on a muted tile and nothing on an unmuted one (only your own tile says "Unmuted").
+        let muted: Bool? = words.contains("muted") ? true : false
+        return Tile(name: name, muted: muted, isMe: me, frame: frame)
+    }
+
+    static func frame(of element: AXUIElement) -> CGRect? {
+        var position: AnyObject?, size: AnyObject?
+        guard AXUIElementCopyAttributeValue(element, kAXPositionAttribute as CFString, &position) == .success,
+              AXUIElementCopyAttributeValue(element, kAXSizeAttribute as CFString, &size) == .success else { return nil }
+        var point = CGPoint.zero, extent = CGSize.zero
+        AXValueGetValue(position as! AXValue, .cgPoint, &point)
+        AXValueGetValue(size as! AXValue, .cgSize, &extent)
+        return CGRect(origin: point, size: extent)
+    }
+}
