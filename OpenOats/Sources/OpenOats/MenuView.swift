@@ -2,7 +2,9 @@ import AppKit
 import OatsCore
 import SwiftUI
 
-/// The menu bar panel: Start/Stop, elapsed time and level meters while recording, the Processing queue.
+/// The menu bar panel, in the style of Control Center: a recording module (a big round Record button, or the timer,
+/// title, meters and Stop), toggle tiles for the live transcript and call detection, the Processing queue, and a row of
+/// glass buttons. On macOS 26 and later the tiles are Liquid Glass over the panel's own material.
 struct MenuView: View {
     @ObservedObject var model: AppModel
     @ObservedObject private var settings = SettingsModel.shared
@@ -14,121 +16,139 @@ struct MenuView: View {
     private var visible: Bool { active == .key }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Group {
-                if let recorder = model.recorder, let startedAt = model.startedAt {
-                    recording(recorder, since: startedAt).transition(Theme.rise)
-                } else {
-                    idle.transition(Theme.rise)
-                }
-            }
-            .padding(Theme.s4)
-            if let free = model.lowDiskSpace {
-                HStack(alignment: .firstTextBaseline, spacing: Theme.s2) {
-                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.attention)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Low disk space").font(Theme.uiStrong).foregroundStyle(Theme.attention)
-                        Text("\(ByteCountFormatter.string(fromByteCount: free, countStyle: .file)) free. Recording stops below 200 MB.")
-                            .font(Theme.meta).foregroundStyle(Theme.ink).fixedSize(horizontal: false, vertical: true)
+        GlassGroup {
+            VStack(spacing: 10) {
+                Group {
+                    if let recorder = model.recorder, let startedAt = model.startedAt {
+                        recording(recorder, since: startedAt).transition(Theme.rise)
+                    } else {
+                        idle.transition(Theme.rise)
                     }
                 }
-                    .padding(Theme.s3).frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityElement(children: .combine)
-                    .card(Theme.attention, radius: Theme.r2)
-                    .padding([.horizontal, .bottom], Theme.s4)
-                    .transition(Theme.rise)
-            }
-            if !model.queue.isEmpty { queue.transition(Theme.rise) }
-            Theme.line.frame(height: 1)
-            VStack(spacing: 0) {
-                liveSwitch
-                if live.running || live.paused {
-                    row("Show Live Transcript", "macwindow.on.rectangle", key: "l") { AppActions.openLiveWindow() }
+                if let free = model.lowDiskSpace { lowDisk(free).transition(Theme.rise) }
+                HStack(spacing: 10) {
+                    ToggleTile(title: "Live Transcript", icon: "captions.bubble.fill",
+                               detail: live.paused ? "Paused" : settings.settings.liveTranscript
+                                   ? (settings.settings.liveDisplay == .subtitles ? "Subtitles" : "Window") : "Off",
+                               isOn: $settings.settings.liveTranscript)
+                        .accessibilityIdentifier("menu.liveTranscript")
+                    ToggleTile(title: "Ask to Record", icon: "phone.badge.waveform.fill",
+                               detail: settings.settings.askToRecordCalls ? "When a call starts" : "Off",
+                               isOn: $settings.settings.askToRecordCalls)
+                        .accessibilityIdentifier("menu.askToRecordCalls")
                 }
-                row("Open OpenOats", "macwindow", key: "o") { AppActions.openMainWindow() }
-                row("Settings…", "gearshape", key: ",") { AppActions.openSettings() }
-                if Updater.enabled { row("Check for Updates…", "arrow.down.circle") { Updater.shared.check() } }
-                row("Quit OpenOats", "power", key: "q") { NSApp.terminate(nil) }
+                if !model.queue.isEmpty { queue.transition(Theme.rise) }
+                footer
             }
-            .padding(Theme.s1 + 2)
+            .padding(12)
         }
-        .frame(width: 300)
-        .background(Theme.sidebar)
+        .frame(width: 320)
         .animation(Theme.gentle, value: model.recorder == nil)
         .animation(Theme.gentle, value: model.queue.map(\.id))
         .animation(Theme.gentle, value: model.lowDiskSpace == nil)
+        .animation(Theme.gentle, value: model.recordingTitle)
     }
 
+    // MARK: Recording module
+
+    private var recordLabel: String { model.calls.last.map { "Record \($0.name) Call" } ?? "Start Recording" }
+
     private var idle: some View {
-        VStack(alignment: .leading, spacing: Theme.s4) {
-            HStack(spacing: Theme.s3) {
-                OatMark(size: 32)
+        Button {
+            dismiss()
+            // A Call on: record it, so the recording stops with the Call.
+            if let call = model.calls.last { model.record(call) } else { model.start() }
+        } label: {
+            HStack(spacing: 14) {
+                RecordGlyph(recording: false)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("OpenOats").font(Theme.uiStrong).foregroundStyle(Theme.ink)
+                    Text(recordLabel).font(.system(size: 15, weight: .semibold)).foregroundStyle(.primary)
                     Text(model.calls.last.map { "\($0.name) is on a call" }
                         ?? (model.queue.isEmpty ? "Ready when you are" : "Processing in the background"))
-                        .font(Theme.meta).foregroundStyle(Theme.ink2)
+                        .font(.system(size: 12)).foregroundStyle(.secondary)
                 }
+                Spacer(minLength: 0)
+                if let key = Hotkey.saved?.label { Text(key).font(.system(size: 11, weight: .medium)).foregroundStyle(.tertiary) }
             }
-            startStop(recording: false)
+            .padding(14)
+            .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         }
+        .buttonStyle(TileButtonStyle())
+        .glassTile(radius: 22, interactive: true)
+        .accessibilityLabel(recordLabel)
+        .accessibilityHint(Hotkey.saved.map { "Shortcut \($0.label)" } ?? "")
     }
 
     private func recording(_ recorder: Recorder, since startedAt: Date) -> some View {
-        VStack(alignment: .leading, spacing: Theme.s3) {
-            HStack(alignment: .firstTextBaseline) {
-                Label { Text("Recording") } icon: { Circle().fill(Theme.recording).frame(width: 8, height: 8) }
-                    .font(Theme.eyebrow).textCase(.uppercase).tracking(0.6).foregroundStyle(Theme.recording)
-                Spacer()
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        PulsingDot(running: visible)
+                        Text("Recording").font(.system(size: 11, weight: .semibold)).textCase(.uppercase).tracking(0.5)
+                            .foregroundStyle(Theme.recording)
+                    }
+                    Text(model.recordingTitle ?? model.calls.last.map { "\($0.name) call" } ?? "Untitled meeting")
+                        .font(.system(size: 14, weight: .semibold)).foregroundStyle(.primary)
+                        .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                        .contentTransition(.opacity)
+                }
+                Spacer(minLength: 0)
                 // A live timer only while the panel shows; a hidden one would keep redrawing.
                 Group {
                     if visible { Text(startedAt, style: .timer) } else {
                         Text(Duration.seconds(Date().timeIntervalSince(startedAt)).formatted(.time(pattern: .minuteSecond)))
                     }
                 }
-                .font(Theme.clock).foregroundStyle(Theme.ink).accessibilityLabel("Elapsed time")
+                .font(.system(size: 30, weight: .semibold).monospacedDigit()).foregroundStyle(.primary)
+                .accessibilityLabel("Elapsed time")
             }
-            VStack(spacing: Theme.s2) {
-                LevelMeter(label: "Mic track", speaker: "You", running: visible) { recorder.levels[.mic] ?? 0 }
-                LevelMeter(label: "System track", speaker: "Them", running: visible) { recorder.levels[.system] ?? 0 }
+            HStack(spacing: 12) {
+                VStack(spacing: 8) {
+                    LevelMeter(label: "You", speaker: "You", running: visible) { recorder.levels[.mic] ?? 0 }
+                    LevelMeter(label: "Them", speaker: "Them", running: visible) { recorder.levels[.system] ?? 0 }
+                }
+                Button {
+                    dismiss()
+                    model.stop()
+                } label: { RecordGlyph(recording: true) }
+                    .buttonStyle(TileButtonStyle())
+                    .accessibilityLabel("Stop Recording")
+                    .accessibilityHint(Hotkey.saved.map { "Shortcut \($0.label)" } ?? "")
+                    .help("Stop Recording")
             }
-            .padding(.bottom, Theme.s1)
-            startStop(recording: true)
         }
+        .padding(14)
+        .glassTile(radius: 22)
     }
 
-    private func startStop(recording: Bool) -> some View {
-        Button {
-            dismiss()
-            // A Call on: record it, so the recording stops with the Call.
-            if recording { model.stop() } else if let call = model.calls.last { model.record(call) } else { model.start() }
-        } label: {
-            HStack(spacing: Theme.s2) {
-                ZStack {
-                    Circle().fill(Theme.onFill).frame(width: 16, height: 16).opacity(recording ? 0 : 1)
-                    RoundedRectangle(cornerRadius: recording ? 2 : 5, style: .continuous)
-                        .fill(recording ? Theme.onFill : Theme.recording).frame(width: 10, height: 10)
-                }
-                Text(recording ? "Stop Recording" : model.calls.last.map { "Record \($0.name) Call" } ?? "Start Recording")
-                Spacer()
-                if let key = Hotkey.saved?.label { Text(key).font(Theme.meta).opacity(0.75) }
+    private func lowDisk(_ free: Int64) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: Theme.s2) {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.attention)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Low disk space").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.attention)
+                Text("\(ByteCountFormatter.string(fromByteCount: free, countStyle: .file)) free. Recording stops below 200 MB.")
+                    .font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
+            Spacer(minLength: 0)
         }
-        .buttonStyle(PillButtonStyle(tint: recording ? Theme.recording : Theme.accent, wide: true))
-        .accessibilityLabel(recording ? "Stop Recording" : model.calls.last.map { "Record \($0.name) Call" } ?? "Start Recording")
-        .accessibilityHint(Hotkey.saved.map { "Shortcut \($0.label)" } ?? "")
+        .padding(12)
+        .accessibilityElement(children: .combine)
+        .glassTile(radius: 18, tint: Theme.attention.opacity(0.25))
     }
 
     private var queue: some View {
-        VStack(alignment: .leading, spacing: Theme.s2) {
-            Text("Processing").font(Theme.eyebrow).textCase(.uppercase).tracking(0.6).foregroundStyle(Theme.ink2)
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Processing").font(.system(size: 11, weight: .semibold)).textCase(.uppercase).tracking(0.5)
+                .foregroundStyle(.secondary)
             ForEach(model.queue, id: \.id) { meeting in
                 let active = meeting.id == model.processingID
-                VStack(alignment: .leading, spacing: Theme.s1 + 2) {
+                VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: Theme.s2) {
-                        Text(meeting.label).font(Theme.ui).foregroundStyle(Theme.ink).lineLimit(1).truncationMode(.tail)
+                        Text(meeting.label).font(.system(size: 13)).foregroundStyle(.primary).lineLimit(1).truncationMode(.tail)
                         Spacer(minLength: Theme.s2)
-                        Text(active ? "Processing" : "Waiting").font(Theme.meta).foregroundStyle(active ? Theme.accent : Theme.ink3)
+                        Text(active ? "Processing" : "Waiting").font(.system(size: 12))
+                            .foregroundStyle(active ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(.tertiary))
                     }
                     if active { ProcessingBar(running: visible) }
                 }
@@ -136,42 +156,156 @@ struct MenuView: View {
                 .transition(Theme.rise)
             }
         }
-        .padding([.horizontal, .bottom], Theme.s4)
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassTile(radius: 18)
     }
 
-    /// On/off for the live transcript, for this recording and the next. Turning it off mid-recording stops it at once,
-    /// so it can't show up in a screen share; on again starts from what is said next.
-    private var liveSwitch: some View {
-        HStack(spacing: Theme.s2) {
-            Image(systemName: "text.bubble").frame(width: 16).foregroundStyle(Theme.ink2)
-            Text("Live Transcript").font(Theme.ui).foregroundStyle(Theme.ink)
-            Spacer()
-            if live.paused { Text("Paused").font(Theme.meta).foregroundStyle(Theme.ink3) }
-            Toggle("Live Transcript", isOn: $settings.settings.liveTranscript)
-                .toggleStyle(.switch).controlSize(.mini).labelsHidden()
-                .tint(Theme.accent)
-                .accessibilityIdentifier("menu.liveTranscript")
-        }
-        .padding(.horizontal, Theme.s2)
-        .frame(height: 28)
-        .contentShape(Rectangle())
-        .onTapGesture { settings.settings.liveTranscript.toggle() }
-    }
+    // MARK: Footer
 
-    private func row(_ title: String, _ icon: String, key: KeyEquivalent? = nil, action: @escaping () -> Void) -> some View {
-        Button {
-            dismiss()
-            action()
-        } label: {
-            HStack(spacing: Theme.s2) {
-                Image(systemName: icon).frame(width: 16).foregroundStyle(Theme.ink2)
-                Text(title)
-                Spacer()
-                if let key { Text("⌘\(String(key.character).uppercased())").font(Theme.meta).foregroundStyle(Theme.ink3) }
+    private var footer: some View {
+        HStack(spacing: 8) {
+            if live.running || live.paused {
+                FooterButton(title: "Transcript", icon: "macwindow.on.rectangle", key: "l") { act { AppActions.openLiveWindow() } }
             }
+            FooterButton(title: "Meetings", icon: "list.bullet.rectangle", key: "o") { act { AppActions.openMainWindow() } }
+            FooterButton(title: "Settings", icon: "gearshape", key: ",") { act { AppActions.openSettings() } }
+            if Updater.enabled { FooterButton(title: "Update", icon: "arrow.down.circle") { act { Updater.shared.check() } } }
+            FooterButton(title: "Quit", icon: "power", key: "q") { NSApp.terminate(nil) }
         }
-        .buttonStyle(QuietButtonStyle())
+    }
+
+    private func act(_ action: () -> Void) {
+        dismiss()
+        action()
+    }
+}
+
+/// A Control Center toggle tile: an icon in a circle that fills with the accent when on, a title and a state line.
+/// The whole tile toggles.
+private struct ToggleTile: View {
+    let title: String
+    let icon: String
+    let detail: String
+    @Binding var isOn: Bool
+
+    var body: some View {
+        Button { isOn.toggle() } label: {
+            HStack(spacing: 10) {
+                ZStack {
+                    Circle().fill(isOn ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(.quaternary))
+                    Image(systemName: icon).font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(isOn ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+                }
+                .frame(width: 32, height: 32)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title).font(.system(size: 12, weight: .semibold)).foregroundStyle(.primary).lineLimit(1)
+                    Text(detail).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity)
+            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        }
+        .buttonStyle(TileButtonStyle())
+        .glassTile(radius: 18, interactive: true)
+        .animation(Theme.snappy, value: isOn)
+        .accessibilityLabel(title)
+        .accessibilityValue(isOn ? "On, \(detail)" : "Off")
+        .accessibilityAddTraits(.isToggle)
+    }
+}
+
+/// A small glass button: an icon over a label, with its keyboard shortcut.
+private struct FooterButton: View {
+    let title: String
+    let icon: String
+    var key: KeyEquivalent?
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 4) {
+                Image(systemName: icon).font(.system(size: 14, weight: .medium))
+                Text(title).font(.system(size: 10, weight: .medium))
+            }
+            .foregroundStyle(.primary)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 8)
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .buttonStyle(TileButtonStyle())
+        .glassTile(radius: 14, interactive: true)
         .keyboardShortcut(key.map { KeyboardShortcut($0) })
+        .help(key.map { "\(title) (⌘\(String($0.character).uppercased()))" } ?? title)
+    }
+}
+
+/// The round Record / Stop button: a red dot on white to record, a white square on red to stop.
+private struct RecordGlyph: View {
+    let recording: Bool
+
+    var body: some View {
+        ZStack {
+            Circle().fill(recording ? AnyShapeStyle(Theme.recording) : AnyShapeStyle(.white))
+                .shadow(color: .black.opacity(0.15), radius: 3, y: 1)
+            RoundedRectangle(cornerRadius: recording ? 4 : 12, style: .continuous)
+                .fill(recording ? AnyShapeStyle(.white) : AnyShapeStyle(Theme.recording))
+                .frame(width: recording ? 16 : 24, height: recording ? 16 : 24)
+        }
+        .frame(width: 46, height: 46)
+        .accessibilityHidden(true)
+    }
+}
+
+/// The recording dot, breathing while the panel shows (still with Reduce Motion).
+private struct PulsingDot: View {
+    let running: Bool
+    @State private var dim = false
+
+    var body: some View {
+        Circle().fill(Theme.recording).frame(width: 7, height: 7)
+            .opacity(running && dim && !Theme.reduceMotion ? 0.3 : 1)
+            .animation(running && !Theme.reduceMotion ? .easeInOut(duration: 0.9).repeatForever(autoreverses: true) : .default, value: dim)
+            .onAppear { dim = true }
+            .accessibilityHidden(true)
+    }
+}
+
+/// Pressed state for glass tiles: a slight press-in, no wash (the glass shows hover itself).
+private struct TileButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && !Theme.reduceMotion ? 0.97 : 1)
+            .brightness(configuration.isPressed ? -0.04 : 0)
+            .animation(Theme.snappy, value: configuration.isPressed)
+    }
+}
+
+/// Groups glass tiles so they blend as one surface (macOS 26+); a plain container before.
+private struct GlassGroup<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        if #available(macOS 26.0, *) {
+            GlassEffectContainer(spacing: 10) { content }
+        } else {
+            content
+        }
+    }
+}
+
+extension View {
+    /// A Liquid Glass tile on macOS 26 and later; a material card before.
+    @ViewBuilder func glassTile(radius: CGFloat, tint: Color? = nil, interactive: Bool = false) -> some View {
+        if #available(macOS 26.0, *) {
+            let glass: Glass = tint.map { Glass.regular.tint($0) } ?? .regular
+            glassEffect(interactive ? glass.interactive() : glass, in: .rect(cornerRadius: radius, style: .continuous))
+        } else {
+            background(.regularMaterial, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(.white.opacity(0.08)))
+        }
     }
 }
 
