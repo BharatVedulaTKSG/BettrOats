@@ -20,6 +20,11 @@ public struct Settings: Codable, Sendable, Equatable {
     public var titleFromCalendar: Bool?
     /// Show a live preview while recording (ADR 0007). The Meeting file always comes from the full recording.
     public var liveTranscript = true
+    /// Subtitles over everything (default) or a window.
+    public var liveDisplay: LiveDisplay = .subtitles
+    public var subtitleStyle = SubtitleStyle()
+    /// Title recordings of Teams calls from the Teams call window ("Weekly Status", "Call with Jane Doe").
+    public var titleFromTeams = true
 
     public init() {}
 
@@ -37,6 +42,9 @@ public struct Settings: Codable, Sendable, Equatable {
         ignoredCallApps = try c.decodeIfPresent([String].self, forKey: .ignoredCallApps) ?? []
         titleFromCalendar = try c.decodeIfPresent(Bool.self, forKey: .titleFromCalendar)
         liveTranscript = try c.decodeIfPresent(Bool.self, forKey: .liveTranscript) ?? true
+        liveDisplay = try c.decodeIfPresent(LiveDisplay.self, forKey: .liveDisplay) ?? .subtitles
+        subtitleStyle = try c.decodeIfPresent(SubtitleStyle.self, forKey: .subtitleStyle) ?? SubtitleStyle()
+        titleFromTeams = try c.decodeIfPresent(Bool.self, forKey: .titleFromTeams) ?? true
     }
 
     /// The language a new Meeting is recorded in.

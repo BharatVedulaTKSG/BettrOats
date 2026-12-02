@@ -1,18 +1,20 @@
+import OatsCapture
 import OatsCore
 import SwiftUI
 
-/// Settings: General, AI, Advanced.
+/// Settings: General, Live, AI, Advanced.
 struct SettingsView: View {
     @ObservedObject var model: SettingsModel
 
     var body: some View {
         TabView {
             GeneralTab(model: model).tabItem { Label("General", systemImage: "gearshape") }
+            LiveTab(model: model).tabItem { Label("Live", systemImage: "captions.bubble") }
             AITab(model: model).tabItem { Label("AI", systemImage: "sparkles") }
             AdvancedTab(model: model).tabItem { Label("Advanced", systemImage: "slider.horizontal.3") }
         }
         .accessibilityIdentifier("settings.tabView")
-        .frame(width: 540, height: 480)
+        .frame(width: 560, height: 600)
     }
 }
 
@@ -50,18 +52,17 @@ struct GeneralTab: View {
                 }
             } header: { Text("Meeting detection") } footer: {
                 Text("Asks when Zoom, Teams, FaceTime, Slack, a browser tab or another call app uses your microphone along with your speakers or camera. "
-                    + "A recording started from the prompt stops when the call ends.")
+                    + "Either way, a recording stops by itself about 20 seconds after its call ends.")
                     .foregroundStyle(.secondary)
             }
             Section {
-                Toggle("Show a live transcript while recording", isOn: $model.settings.liveTranscript)
-                    .accessibilityIdentifier("settings.liveTranscript")
-            } header: { Text("Live transcript") } footer: {
-                Text("A preview of the conversation in its own window, transcribed on this Mac as people speak. "
-                    + "It keeps the speech model loaded during the call. The Meeting file is still written from the full recording.")
-                    .foregroundStyle(.secondary)
-            }
-            Section {
+                Toggle("Name Teams calls from the Teams window", isOn: $model.settings.titleFromTeams)
+                    .accessibilityIdentifier("settings.titleFromTeams")
+                if model.settings.titleFromTeams, !TeamsWindows.allowed {
+                    LabeledContent("Needs Accessibility permission to read Teams' window titles.") {
+                        Button("Open System Settings") { NSWorkspace.shared.open(TeamsWindows.privacySettings) }
+                    }
+                }
                 Toggle("Name Meetings after calendar events", isOn: model.calendarTitles)
                     .accessibilityIdentifier("settings.titleFromCalendar")
                 if model.calendarDenied {
@@ -69,9 +70,11 @@ struct GeneralTab: View {
                         Button("Open System Settings") { NSWorkspace.shared.open(CalendarTitles.privacySettings) }
                     }
                 }
-            } header: { Text("Calendar") } footer: {
-                Text("Optional. After a recording, OpenOats titles the Meeting after the event you were in, one with other people "
-                    + "or a call link. Your calendar is read on this Mac and isn't sent anywhere.")
+            } header: { Text("Meeting titles") } footer: {
+                Text("Teams: while you record a Teams call, OpenOats reads the titles of Teams' windows (nothing else) and names the "
+                    + "Meeting after the meeting, or \"Call with …\" the people in it, updating it if someone joins. "
+                    + "Calendar: otherwise, after a recording, the Meeting is named after the event you were in. "
+                    + "Both are read on this Mac and aren't sent anywhere.")
                     .foregroundStyle(.secondary)
             }
             Section {

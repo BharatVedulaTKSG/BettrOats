@@ -29,6 +29,11 @@ final class AppModel: ObservableObject {
     @Published private(set) var calls: [CallApp] = []
     /// The Call a recording was started for; the recording stops when that Call ends.
     private var recordingCall: CallApp?
+    /// The recording's title from the Teams call window ("Weekly Status", "Call with Jane Doe"), re-read while it runs.
+    @Published private(set) var recordingTitle: String?
+    private var titleTimer: Timer?
+    private var teamsTitles: [String] = []
+    private var askedForAccessibility = false
     private lazy var callWatcher: CallWatcher = CallWatcher { event in Task { @MainActor in AppModel.shared.handle(event) } }
     private lazy var processing: ProcessingQueue = ProcessingQueue(store: store) { folder in await AppModel.shared.runChild(folder) }
     private var child: Process?
@@ -81,22 +86,23 @@ final class AppModel: ObservableObject {
     func systemDidWake() {
         guard stoppedForSleep else { return }
         stoppedForSleep = false
-        guard settings.load().askToRecordCalls, ProcessInfo.processInfo.environment["OATS_FAKE_CAPTURE"] != "1" else { return }
+        guard ProcessInfo.processInfo.environment["OATS_FAKE_CAPTURE"] != "1" else { return }
         callWatcher.stop()
         CallPrompt.withdraw(calls)
         calls = []
         callWatcher.start()
     }
 
-    /// Meeting detection follows its setting. Off in the UI smoke suite, whose fake capture has no Calls.
+    /// Calls are always watched, so a recording stops when its Call ends; the setting only decides whether a Call
+    /// prompts "Record this meeting?". Off in the UI smoke suite, whose fake capture has no Calls.
     func watchCalls() {
-        if settings.load().askToRecordCalls, ProcessInfo.processInfo.environment["OATS_FAKE_CAPTURE"] != "1" {
+        if ProcessInfo.processInfo.environment["OATS_FAKE_CAPTURE"] != "1" {
             callWatcher.start()
         } else {
             callWatcher.stop()
-            CallPrompt.withdraw(calls)
             calls = []
         }
+        if !settings.load().askToRecordCalls { CallPrompt.withdraw(calls) }
     }
 
     /// Records a Call from its prompt or the menu, if it is still on.
@@ -118,8 +124,10 @@ final class AppModel: ObservableObject {
         case let .started(call):
             guard !settings.load().ignoredCallApps.contains(call.id), !calls.contains(call) else { return }
             calls.append(call)
+            // Recording started before joining: the recording is of this Call, and ends with it.
+            if recorder != nil, recordingCall == nil { recordingCall = call }
             // One prompt per Call, and none while recording: a Call that was recorded, or answered, isn't asked again.
-            if recorder == nil { CallPrompt.post(call) }
+            if recorder == nil, settings.load().askToRecordCalls { CallPrompt.post(call) }
         case let .ended(call):
             calls.removeAll { $0 == call }
             CallPrompt.withdraw([call])
@@ -141,7 +149,10 @@ final class AppModel: ObservableObject {
                                           onEvent: { event in Task { @MainActor in AppModel.shared.handle(event) } })
             startedAt = Date()
             CallPrompt.withdraw(calls)
+            // A Call already on: this recording is of it, so it stops when the Call ends (record(_:) may name another).
+            recordingCall = calls.last
             startLive()
+            startTitles()
         } catch {
             Notifier.post("Couldn't start recording", error.localizedDescription)
         }
@@ -153,6 +164,7 @@ final class AppModel: ObservableObject {
         startedAt = nil
         lowDiskSpace = nil
         recordingCall = nil
+        stopTitles()
         do { try recorder.stop() } catch { Notifier.post("The recording didn't close cleanly", error.localizedDescription) }
         LiveSession.shared.finish()
         nameFromCalendar(recorder.folder)
@@ -166,7 +178,53 @@ final class AppModel: ObservableObject {
         let process = fromNow ? Self.oatsChild("live", recorder.folder.id, "--from-end") : Self.oatsChild("live", recorder.folder.id)
         process.qualityOfService = .utility
         LiveSession.shared.start(recorder.folder, startedAt: startedAt, child: process)
-        AppActions.openLiveWindow()
+        if settings.load().liveDisplay == .window { AppActions.openLiveWindow() } // subtitles follow the session themselves
+    }
+
+    /// While recording a Teams Call, reads the Teams window titles every 5 s and titles the Meeting from them, so a
+    /// person added mid-call updates it. Every new set of titles goes to `teams-titles.log` in the Meeting folder
+    /// (on this Mac only) to tune `CallTitle`'s rules. Asks once for the Accessibility permission it needs.
+    private func startTitles() {
+        stopTitles()
+        titleTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { _ in
+            MainActor.assumeIsolated { AppModel.shared.readTeamsTitle() }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { AppModel.shared.readTeamsTitle() }
+    }
+
+    private func stopTitles() {
+        titleTimer?.invalidate()
+        titleTimer = nil
+        recordingTitle = nil
+        teamsTitles = []
+    }
+
+    private func readTeamsTitle() {
+        guard settings.load().titleFromTeams, let recorder,
+              recordingCall?.id == "com.microsoft.teams2" || calls.contains(where: { $0.id == "com.microsoft.teams2" }) else { return }
+        guard TeamsWindows.allowed else {
+            if !askedForAccessibility {
+                askedForAccessibility = true
+                TeamsWindows.requestAccess()
+            }
+            return
+        }
+        let titles = TeamsWindows.titles()
+        guard titles != teamsTitles else { return }
+        teamsTitles = titles
+        let elapsed = Int(Date().timeIntervalSince(startedAt ?? Date()))
+        let line = "[\(elapsed / 60):\(String(format: "%02d", elapsed % 60))] " + titles.map { "\"\($0)\"" }.joined(separator: "  ") + "\n"
+        let log = recorder.folder.url.appendingPathComponent("teams-titles.log")
+        if let handle = try? FileHandle(forWritingTo: log) {
+            _ = try? handle.seekToEnd()
+            try? handle.write(contentsOf: Data(line.utf8))
+            try? handle.close()
+        } else {
+            try? Data(line.utf8).write(to: log)
+        }
+        guard let title = CallTitle.from(teamsWindowTitles: titles), title != recordingTitle else { return }
+        recordingTitle = title
+        _ = try? recorder.folder.updateStatus { $0.title = title }
     }
 
     /// The live transcript switch (menu bar or Settings) during a recording: off stops the preview at once (before a
@@ -222,6 +280,7 @@ final class AppModel: ObservableObject {
                 startedAt = nil
                 lowDiskSpace = nil
                 recordingCall = nil
+                stopTitles()
             }
             Notifier.post("Recording stopped", reason)
             LiveSession.shared.finish()
