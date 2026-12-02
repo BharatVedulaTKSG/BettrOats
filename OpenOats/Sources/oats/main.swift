@@ -12,6 +12,7 @@ usage: oats transcribe <audio> [<system-audio>] [--language <code>] [--model <on
        oats recover [--notes-folder <dir>]
        oats download
        oats calls
+       oats teams [--all]
 """
 
 /// `OATS_APP_CHILD=1`: run as the app's Processing child. API keys come on stdin (JSON account → key), so it never
@@ -115,6 +116,7 @@ do {
         let source: any CaptureSource = args.contains("--fake-source") ? ToneSource() : LiveCapture(onProblem: log)
         try await recordCommand(source: source, seconds: seconds, language: settings.load().meetingLanguage, options: options)
     case ("calls", 1): callsCommand()
+    case ("teams", 1...2): try teamsCommand(all: args.contains("--all"))
     case ("live", 2...3): // the app's live preview child
         try await liveCommand(args[1], language: settings.load().meetingLanguage, choice: onDeviceChoice(),
                               fromEnd: args.contains("--from-end"))

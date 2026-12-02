@@ -29,3 +29,19 @@ import Testing
             == ["parakeet-tdt-v3", "parakeet-tdt-v2", "parakeet-tdt-ctc-110m", "whisper-large-v3-turbo"])
     }
 }
+
+/// Parakeet v3 is the default: nothing stored means v3, whatever the language; Automatic is a choice of its own.
+@Suite struct OnDeviceModelDefaultTests {
+    @Test func nothingStoredMeansParakeetV3() {
+        #expect(OnDeviceModel.resolve(nil, language: "en") == .parakeet)
+        #expect(OnDeviceModel.resolve(nil, language: "te") == .parakeet)
+        #expect(OnDeviceModel.resolve("something-old", language: "en") == .parakeet)
+    }
+
+    @Test func automaticAndFixedChoicesResolve() {
+        #expect(OnDeviceModel.resolve("automatic", language: "te") == .whisper)
+        #expect(OnDeviceModel.resolve("automatic", language: "en") == .parakeet)
+        #expect(OnDeviceModel.resolve("parakeet-tdt-v2", language: "en") == .parakeetV2)
+        #expect(OnDeviceModel.resolve("whisper-large-v3-turbo", language: "en") == .whisper)
+    }
+}

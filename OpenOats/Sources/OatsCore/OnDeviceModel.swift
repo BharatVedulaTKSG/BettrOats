@@ -1,8 +1,8 @@
 import Foundation
 
 /// The On-device Transcription backend's models, as Settings offers them. The raw value is what
-/// `TranscriptionConfig.model` stores for `.onDevice`; nil there means Automatic (Parakeet v3 for its languages,
-/// Whisper large-v3-turbo for the rest).
+/// `TranscriptionConfig.model` stores for `.onDevice`. Nil there means the default, Parakeet v3; `automaticValue`
+/// means Automatic (Parakeet v3 for its languages, Whisper large-v3-turbo for the rest).
 public enum OnDeviceModel: String, Sendable, CaseIterable {
     case parakeet = "parakeet-tdt-v3"
     case parakeetV2 = "parakeet-tdt-v2"
@@ -14,6 +14,16 @@ public enum OnDeviceModel: String, Sendable, CaseIterable {
         "bg", "hr", "cs", "da", "nl", "en", "et", "fi", "fr", "de", "el", "hu", "it",
         "lv", "lt", "mt", "pl", "pt", "ro", "ru", "sk", "sl", "es", "sv", "uk",
     ]
+
+    /// The stored value for Automatic.
+    public static let automaticValue = "automatic"
+    public static let `default` = OnDeviceModel.parakeet
+
+    /// The model a stored choice means for a Meeting in `language`: nil (or unknown) is the default, Parakeet v3.
+    public static func resolve(_ choice: String?, language: String) -> OnDeviceModel {
+        if choice == automaticValue { return automatic(for: language) }
+        return choice.flatMap(OnDeviceModel.init(rawValue:)) ?? .default
+    }
 
     /// What Automatic picks for a language (a BCP 47 language code).
     public static func automatic(for language: String) -> OnDeviceModel {

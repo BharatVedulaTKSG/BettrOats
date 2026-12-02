@@ -43,6 +43,18 @@ struct GeneralTab: View {
                 }
             }
             Section {
+                Toggle("Cancel echo from your speakers", isOn: $model.settings.echoCancellation)
+                    .accessibilityIdentifier("settings.echoCancellation")
+                Toggle("Don't record me while I'm muted in Teams", isOn: $model.settings.followTeamsMute)
+                    .accessibilityIdentifier("settings.followTeamsMute")
+            } header: { Text("Microphone") } footer: {
+                Text("Without headphones your mic also hears the other side, which would be transcribed a second time as You. "
+                    + "This removes it the way call apps do, using macOS's voice processing on the built-in or default mic. "
+                    + "Applies from the next recording. Muted in Teams: your mic records silence until you unmute "
+                    + "(read from Teams' mic button; needs the Accessibility permission).")
+                    .foregroundStyle(.secondary)
+            }
+            Section {
                 Toggle("Ask to record when a call starts", isOn: $model.settings.askToRecordCalls)
                     .accessibilityIdentifier("settings.askToRecordCalls")
                 ForEach(model.settings.ignoredCallApps, id: \.self) { id in
@@ -118,35 +130,39 @@ struct AITab: View {
     }
 }
 
-/// Which on-device model transcribes: Automatic (by the Meeting's language) or one fixed model.
+/// Which on-device model transcribes: Parakeet v3 (the default), another fixed model, or Automatic by language.
 struct OnDeviceModelSection: View {
     @ObservedObject var model: SettingsModel
 
     private var choice: Binding<String> {
-        Binding { model.settings.transcription.model ?? "" } set: { model.settings.transcription.model = $0.isEmpty ? nil : $0 }
+        Binding { model.settings.transcription.model ?? OnDeviceModel.default.rawValue } set: {
+            model.settings.transcription.model = $0 == OnDeviceModel.default.rawValue ? nil : $0
+        }
     }
 
     private var language: String { model.settings.meetingLanguage }
-    private var chosen: OnDeviceModel? { model.settings.transcription.model.flatMap(OnDeviceModel.init(rawValue:)) }
+    private var chosen: OnDeviceModel { .resolve(model.settings.transcription.model, language: language) }
 
     var body: some View {
         Section {
             Picker("Model", selection: choice) {
-                option("Automatic", "Parakeet v3 for English and 24 other European languages, Whisper for the rest. "
+                ForEach(OnDeviceModel.allCases, id: \.rawValue) { m in
+                    option(m == .default ? "\(m.label) (default)" : m.label, m.summary).tag(m.rawValue)
+                }
+                option("Automatic by language", "Parakeet v3 for English and 24 other European languages, Whisper for the rest. "
                     + "For \(SettingsModel.languageName(language)) that's \(OnDeviceModel.automatic(for: language).label).")
-                    .tag("")
-                ForEach(OnDeviceModel.allCases, id: \.rawValue) { option($0.label, $0.summary).tag($0.rawValue) }
+                    .tag(OnDeviceModel.automaticValue)
             }
             .pickerStyle(.radioGroup)
             .accessibilityIdentifier("settings.onDeviceModel")
-            if let chosen, !chosen.handles(language) {
+            if !chosen.handles(language) {
                 Label("\(chosen.label) can't transcribe \(SettingsModel.languageName(language)), your meeting language. "
-                    + "Choose Automatic or Whisper, or change the language under General.", systemImage: "exclamationmark.triangle.fill")
+                    + "Choose Whisper or Automatic by language, or change the language under General.", systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(Theme.attention)
             }
         } header: { Text("On-device model") } footer: {
             Text("Models download the first time they're used and stay on this Mac. The live transcript always uses Parakeet: "
-                + "the one chosen here, or Parakeet v3 with Automatic or Whisper.")
+                + "the one chosen here, or Parakeet v3 with Whisper or Automatic.")
                 .foregroundStyle(.secondary)
         }
     }

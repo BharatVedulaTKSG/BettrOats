@@ -70,6 +70,8 @@ public final class Recorder: @unchecked Sendable {
     private let trackLevels = OSAllocatedUnfairLock(initialState: [Track: Float]())
     private var warned = false
     private var finished = false
+    /// While true the Mic track records silence (muted in the call app), so nothing said then is transcribed as You.
+    private var micMuted = false
 
     private struct Writer {
         let handle: FileHandle
@@ -135,6 +137,11 @@ public final class Recorder: @unchecked Sendable {
         }
     }
 
+    /// Follow the call app's mute: while muted, the Mic track is written as silence (the tracks stay aligned).
+    public func setMicMuted(_ muted: Bool) {
+        queue.async { self.micMuted = muted }
+    }
+
     /// Current RMS level per track, 0…1, for the level meters.
     public var levels: [Track: Float] { trackLevels.withLock { $0 } }
 
@@ -166,8 +173,11 @@ public final class Recorder: @unchecked Sendable {
         }
     }
 
-    private func append(_ chunk: CapturedAudio) {
-        guard !finished, var writer = writers[chunk.track] else { return }
+    private func append(_ captured: CapturedAudio) {
+        guard !finished, var writer = writers[captured.track] else { return }
+        let chunk = captured.track == .mic && micMuted
+            ? CapturedAudio(track: .mic, samples: Array(repeating: 0, count: captured.samples.count), hostTime: captured.hostTime)
+            : captured
         let offset = Int(((chunk.hostTime - startTime) * TrackAudio.sampleRate).rounded())
         var samples = chunk.samples[...]
         if offset > writer.position + Self.slack {

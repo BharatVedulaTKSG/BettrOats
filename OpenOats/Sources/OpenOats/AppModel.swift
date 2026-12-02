@@ -32,6 +32,10 @@ final class AppModel: ObservableObject {
     /// The recording's title from the Teams call window ("Weekly Status", "Call with Jane Doe"), re-read while it runs.
     @Published private(set) var recordingTitle: String?
     private var titleTimer: Timer?
+    /// Muted in the Teams call: the Mic track records silence until unmuted.
+    @Published private(set) var mutedInCall = false
+    private var muteTimer: Timer?
+    private let teamsMute = TeamsMute()
     private var teamsTitles: [String] = []
     private var askedForAccessibility = false
     private lazy var callWatcher: CallWatcher = CallWatcher { event in Task { @MainActor in AppModel.shared.handle(event) } }
@@ -144,7 +148,9 @@ final class AppModel: ObservableObject {
         do {
             // `OATS_FAKE_CAPTURE=1` (UI smoke suite): a test tone instead of the mic and system audio.
             let source: any CaptureSource = ProcessInfo.processInfo.environment["OATS_FAKE_CAPTURE"] == "1" ? ToneSource()
-                : LiveCapture { problem in Task { @MainActor in Notifier.post("Recording problem", "\(problem)") } }
+                : LiveCapture(echoCancellation: settings.load().echoCancellation) { problem in
+                    Task { @MainActor in Notifier.post("Recording problem", "\(problem)") }
+                }
             recorder = try Recorder.start(store: store, source: source, language: settings.load().meetingLanguage,
                                           onEvent: { event in Task { @MainActor in AppModel.shared.handle(event) } })
             startedAt = Date()
@@ -190,17 +196,34 @@ final class AppModel: ObservableObject {
             MainActor.assumeIsolated { AppModel.shared.readTeamsTitle() }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { AppModel.shared.readTeamsTitle() }
+        muteTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in
+            MainActor.assumeIsolated { AppModel.shared.followTeamsMute() }
+        }
+    }
+
+    /// While recording a Teams Call with "Don't record me while muted" on, the Mic track follows Teams' mute button.
+    private func followTeamsMute() {
+        guard let recorder else { return }
+        let teamsCall = recordingCall?.id == "com.microsoft.teams2" || calls.contains { $0.id == "com.microsoft.teams2" }
+        let muted = settings.load().followTeamsMute && teamsCall && TeamsWindows.allowed ? teamsMute.read() ?? false : false
+        guard muted != mutedInCall else { return }
+        mutedInCall = muted
+        recorder.setMicMuted(muted)
     }
 
     private func stopTitles() {
         titleTimer?.invalidate()
         titleTimer = nil
+        muteTimer?.invalidate()
+        muteTimer = nil
+        mutedInCall = false
+        teamsMute.reset()
         recordingTitle = nil
         teamsTitles = []
     }
 
     private func readTeamsTitle() {
-        guard settings.load().titleFromTeams, let recorder,
+        guard settings.load().titleFromTeams || settings.load().followTeamsMute, let recorder,
               recordingCall?.id == "com.microsoft.teams2" || calls.contains(where: { $0.id == "com.microsoft.teams2" }) else { return }
         guard TeamsWindows.allowed else {
             if !askedForAccessibility {
@@ -222,7 +245,7 @@ final class AppModel: ObservableObject {
         } else {
             try? Data(line.utf8).write(to: log)
         }
-        guard let title = CallTitle.from(teamsWindowTitles: titles), title != recordingTitle else { return }
+        guard settings.load().titleFromTeams, let title = CallTitle.from(teamsWindowTitles: titles), title != recordingTitle else { return }
         recordingTitle = title
         _ = try? recorder.folder.updateStatus { $0.title = title }
     }

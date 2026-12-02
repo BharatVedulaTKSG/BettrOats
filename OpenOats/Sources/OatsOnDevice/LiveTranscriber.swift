@@ -42,16 +42,20 @@ public final class LiveTranscriber: @unchecked Sendable {
     /// doesn't cover.
     public static func load(language: String?, choice: String? = nil,
                             modelsRoot: URL = OnDeviceTranscription.defaultModelsRoot) async throws -> LiveTranscriber {
-        let chosen = choice.flatMap(OnDeviceModel.init(rawValue:))
-        let model = chosen?.isParakeet == true ? chosen! : .parakeet
+        let code = OnDeviceTranscription(language: language).language
+        let chosen = OnDeviceModel.resolve(choice, language: code)
+        let model = chosen.isParakeet ? chosen : .parakeet
         let onDevice = OnDeviceTranscription(language: language, choice: model.rawValue, modelsRoot: modelsRoot)
-        guard model.handles(onDevice.language) || chosen == model else { throw LiveError.unsupportedLanguage(onDevice.language) }
+        guard model.handles(code) || chosen == model && choice != nil else { throw LiveError.unsupportedLanguage(code) }
         try await onDevice.download()
         let vad = try await VadManager(config: .default, modelDirectory: modelsRoot.appendingPathComponent("vad"))
         let asr = AsrManager(config: .default)
         try await asr.loadModels(try await AsrModels.load(from: onDevice.parakeetDirectory(model), version: model.parakeetVersion!))
         return LiveTranscriber(vad: vad, asr: asr)
     }
+
+    /// How far into the Meeting a track has been run through the VAD, in seconds.
+    public func processedSeconds(_ track: Track) -> TimeInterval { seconds(tracks[track]?.processed ?? 0) }
 
     /// Starts a track `sample` samples into the Meeting, so line times stay right when audio before it is skipped.
     public func start(at sample: Int, track: Track) {

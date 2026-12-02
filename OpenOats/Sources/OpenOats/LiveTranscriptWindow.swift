@@ -94,7 +94,8 @@ final class LiveSession: ObservableObject {
         lastLineAt = Date()
         switch line.kind {
         case .partial:
-            partials[line.track] = line
+            // An empty partial withdraws the one shown (Mic-track speech that turned out to be an echo of Them).
+            partials[line.track] = line.text.isEmpty ? nil : line
         case .final:
             if let partial = partials[line.track], partial.start <= line.end { partials[line.track] = nil }
             finals.append(line)

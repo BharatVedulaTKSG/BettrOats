@@ -27,6 +27,11 @@ public enum CallTitle {
 
     /// The title for the Call, or nil when no window looks like one.
     public static func from(teamsWindowTitles titles: [String]) -> String? {
+        // Seen in a real call: "Meeting compact view | <subject>" while the meeting shrinks to its compact window.
+        let titles = titles.map { raw in
+            let parts = raw.components(separatedBy: " | ")
+            return parts.count > 1 && parts[0].lowercased().hasSuffix("compact view") ? parts.dropFirst().joined(separator: " | ") : raw
+        }
         for raw in titles {
             var parts = raw.components(separatedBy: "|").map { $0.trimmingCharacters(in: .whitespaces) }
             while let last = parts.last, last.lowercased() == "microsoft teams" || last.isEmpty { parts.removeLast() }

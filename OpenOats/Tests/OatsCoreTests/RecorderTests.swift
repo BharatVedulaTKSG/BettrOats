@@ -52,6 +52,23 @@ final class EventLog: @unchecked Sendable {
                            clock: { [source] in source.now }, freeSpace: { [disk] _ in disk.bytes }, onEvent: { [log] in log.add($0) })
     }
 
+    @Test func aMutedMicRecordsSilenceAndStaysAligned() throws {
+        let recorder = try start()
+        source.send(.mic, 1000, seconds: 1, at: 0)
+        recorder.setMicMuted(true)
+        source.send(.mic, 1000, seconds: 1, at: 1)
+        source.send(.system, 500, seconds: 2, at: 0)
+        recorder.setMicMuted(false)
+        source.send(.mic, 1000, seconds: 1, at: 2)
+        source.now += 3
+        let folder = try recorder.stop()
+        let mic = try samples(folder.micTrackURL)
+        #expect(mic.count == 48_000)
+        #expect(mic[..<16_000].allSatisfy { $0 == 1000 })
+        #expect(mic[16_000..<32_000].allSatisfy { $0 == 0 })
+        #expect(mic[32_000...].allSatisfy { $0 == 1000 })
+    }
+
     /// The track as Int16 samples.
     func samples(_ url: URL) throws -> [Int16] {
         let data = try Data(contentsOf: url)

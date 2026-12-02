@@ -29,6 +29,13 @@ import Testing
         #expect(CallTitle.list(["A", "B", "C", "D", "E", "F"]) == "A, B, C and 3 others")
     }
 
+    @Test func compactViewIsTheSameMeeting() {
+        // As logged in a real call when the meeting window shrank to compact view.
+        #expect(CallTitle.from(teamsWindowTitles: ["Meeting compact view | Acme - Daily Standup", "Acme - Daily Standup",
+                                                   "Chat | Someone"]) == "Acme - Daily Standup")
+        #expect(CallTitle.from(teamsWindowTitles: ["Meeting compact view | Acme - Daily Standup"]) == "Acme - Daily Standup")
+    }
+
     @Test func titlesTeamsAlreadyPhrasedStayAsTheyAre() {
         #expect(CallTitle.from(teamsWindowTitles: ["Call with Jane Doe | Microsoft Teams"]) == "Call with Jane Doe")
         #expect(CallTitle.from(teamsWindowTitles: ["Meeting with Jane Doe"]) == "Meeting with Jane Doe")

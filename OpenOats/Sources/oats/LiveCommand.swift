@@ -21,18 +21,57 @@ func liveCommand(_ id: String, language: String, choice: String?, fromEnd: Bool 
     if fromEnd {
         for track in [Track.system, .mic] { live.start(at: tails[track]!.skipToEnd(), track: track) }
     }
-    /// Recent Them finals, for the echo check on Mic-track lines.
+    /// Recent Them finals, and what Them is saying now, for the echo check on Mic-track lines: without headphones the
+    /// mic hears the speakers, and that speech must show as Them only.
     var heard: [LiveLine] = []
+    var themNow: LiveLine?
+    /// Mic finals wait until the System track is transcribed a little past them, so their Them line exists to compare.
+    var waiting: [LiveLine] = []
+    var micPartialShown = false
+    func write(_ line: LiveLine) {
+        let data = line.encodedLine()
+        FileHandle.standardOutput.write(data)
+        if line.kind == .final { try? finals.write(contentsOf: data) }
+    }
+    func isEcho(_ line: LiveLine) -> Bool { LiveEcho.isEcho(line, of: heard + (themNow.map { [$0] } ?? [])) }
     func emit(_ lines: [LiveLine]) {
         for line in lines {
-            if line.track == .mic, line.kind == .final, LiveEcho.isEcho(line, of: heard) { continue }
-            if line.track == .system, line.kind == .final {
+            switch (line.track, line.kind) {
+            case (.system, .partial):
+                themNow = line
+                write(line)
+            case (.system, .final):
+                themNow = nil
                 heard.append(line)
                 heard.removeAll { $0.end < line.end - 30 }
+                write(line)
+            case (.mic, .partial):
+                if isEcho(line) {
+                    // Clear a partial already on screen; an empty partial removes it.
+                    if micPartialShown { write(LiveLine(kind: .partial, track: .mic, start: line.start, end: line.end, text: "")) }
+                    micPartialShown = false
+                } else {
+                    micPartialShown = true
+                    write(line)
+                }
+            case (.mic, .final):
+                waiting.append(line)
+            default:
+                write(line)
             }
-            let data = line.encodedLine()
-            FileHandle.standardOutput.write(data)
-            if line.kind == .final { try? finals.write(contentsOf: data) }
+        }
+    }
+    /// Lets through the Mic finals the System track has caught up with (all of them with `everything`), minus echoes.
+    func release(everything: Bool = false) {
+        let caughtUp = live.processedSeconds(.system) - 1.5
+        while let line = waiting.first, everything || line.end <= caughtUp {
+            waiting.removeFirst()
+            if isEcho(line) {
+                write(LiveLine(kind: .partial, track: .mic, start: line.start, end: line.end, text: ""))
+            } else {
+                write(line)
+            }
+            micPartialShown = false
         }
     }
 
@@ -50,9 +89,11 @@ func liveCommand(_ id: String, language: String, choice: String?, fromEnd: Bool 
             gotAudio = gotAudio || !samples.isEmpty
             emit(await live.feed(samples, track: track))
         }
+        release()
         // Stopped: the Recorder wrote its last samples before leaving `recording`, so one more read gets them all.
         if !recording && !gotAudio { break }
         if recording { try await Task.sleep(for: .milliseconds(500)) }
     }
     emit(await live.flush())
+    release(everything: true)
 }

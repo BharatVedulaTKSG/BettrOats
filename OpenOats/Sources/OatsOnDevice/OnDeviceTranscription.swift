@@ -22,7 +22,7 @@ public final class OnDeviceTranscription: TranscriptionBackend, @unchecked Senda
     public private(set) var model: Model
     public var name: String { model.rawValue }
     /// The model chosen in Settings; nil = Automatic.
-    public let choice: Model?
+    public let choice: String?
     let language: String
     let modelsRoot: URL
     let progress: (@Sendable (Double) -> Void)?
@@ -30,12 +30,12 @@ public final class OnDeviceTranscription: TranscriptionBackend, @unchecked Senda
     private var whisper: WhisperKit?
 
     /// `language` (BCP 47; nil = system language) is used when a Meeting has none. `progress` reports model download (0…1).
-    /// `choice` is a `Model` raw value from Settings; nil or unknown = Automatic.
+    /// `choice` is the stored Settings value: a `Model` raw value, `OnDeviceModel.automaticValue`, or nil for the default.
     public init(language: String? = nil, choice: String? = nil, modelsRoot: URL = defaultModelsRoot,
                 progress: (@Sendable (Double) -> Void)? = nil) {
         self.language = Self.languageCode(language)
-        self.choice = choice.flatMap(Model.init(rawValue:))
-        model = self.choice ?? Self.model(for: self.language)
+        self.choice = choice
+        model = .resolve(choice, language: self.language)
         self.modelsRoot = modelsRoot
         self.progress = progress
     }
@@ -79,7 +79,7 @@ public final class OnDeviceTranscription: TranscriptionBackend, @unchecked Senda
 
     public func transcribe(_ audio: URL, language: String?) async throws -> [TimedSegment] {
         let language = Self.languageCode(language ?? self.language)
-        model = choice ?? Self.model(for: language)
+        model = .resolve(choice, language: language)
         let samples = try TrackAudio.samples(of: audio)
         guard samples.count >= 16_000 else { return [] } // both models reject < 1 s
         try await download()

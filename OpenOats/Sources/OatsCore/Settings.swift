@@ -25,6 +25,10 @@ public struct Settings: Codable, Sendable, Equatable {
     public var subtitleStyle = SubtitleStyle()
     /// Title recordings of Teams calls from the Teams call window ("Weekly Status", "Call with Jane Doe").
     public var titleFromTeams = true
+    /// macOS voice processing on the Mic track, so the other side played on the speakers isn't recorded as You.
+    public var echoCancellation = true
+    /// While you're muted in a Teams call, the Mic track records silence.
+    public var followTeamsMute = true
 
     public init() {}
 
@@ -45,6 +49,8 @@ public struct Settings: Codable, Sendable, Equatable {
         liveDisplay = try c.decodeIfPresent(LiveDisplay.self, forKey: .liveDisplay) ?? .subtitles
         subtitleStyle = try c.decodeIfPresent(SubtitleStyle.self, forKey: .subtitleStyle) ?? SubtitleStyle()
         titleFromTeams = try c.decodeIfPresent(Bool.self, forKey: .titleFromTeams) ?? true
+        echoCancellation = try c.decodeIfPresent(Bool.self, forKey: .echoCancellation) ?? true
+        followTeamsMute = try c.decodeIfPresent(Bool.self, forKey: .followTeamsMute) ?? true
     }
 
     /// The language a new Meeting is recorded in.
