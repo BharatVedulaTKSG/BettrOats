@@ -28,13 +28,9 @@ public final class LiveCapture: CaptureSource, @unchecked Sendable {
 
     /// `onProblem` gets trouble that doesn't stop the recording (a mic that can't start, a track that can't be rebuilt),
     /// on a background thread or, for the mic at start, on the caller's.
-    /// `echoCancellation`: macOS voice processing on the Mic track, so Them played on the speakers isn't recorded as You.
-    public init(echoCancellation: Bool = false, onProblem: @escaping @Sendable (String) -> Void = { _ in }) {
+    public init(onProblem: @escaping @Sendable (String) -> Void = { _ in }) {
         self.onProblem = onProblem
-        self.echoCancellation = echoCancellation
     }
-
-    private let echoCancellation: Bool
 
     public func start(_ deliver: @escaping @Sendable (CapturedAudio) -> Void) throws {
         try queue.sync {
@@ -168,7 +164,6 @@ public final class LiveCapture: CaptureSource, @unchecked Sendable {
             mic.stop()
             throw CaptureError.noInputDevice
         }
-        mic.echoCancellation = echoCancellation
         try mic.start(device: device, deliver)
     }
 }

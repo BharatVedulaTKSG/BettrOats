@@ -21,11 +21,6 @@ final class MicCapture: @unchecked Sendable {
     private var observer: NSObjectProtocol?
     private(set) var device = AudioDeviceID(kAudioObjectUnknown)
     let activity = Activity()
-    /// macOS voice processing on the Mic track: removes what the speakers play (Them, heard by the mic) so it isn't
-    /// transcribed again as You. Only on the default input device, which is the one voice processing uses.
-    var echoCancellation = false
-    /// Whether the running engine has voice processing on (it falls back to plain capture if macOS refuses).
-    private(set) var cancellingEcho = false
 
     init(queue: DispatchQueue) { self.queue = queue }
 
@@ -57,50 +52,24 @@ final class MicCapture: @unchecked Sendable {
         stop()
         self.device = device
         activity.touch(delivered: false)
-        let cancel = echoCancellation && device == AudioDevices.defaultInput
         let engine = AVAudioEngine()
         self.engine = engine
         do {
-            try build(engine, device: device, voiceProcessing: cancel, deliver)
-            cancellingEcho = cancel
-        } catch where cancel {
-            // Voice processing refused (some devices, or mid route change): record without it rather than not at all.
-            stop()
-            let plain = AVAudioEngine()
-            self.engine = plain
-            do {
-                try build(plain, device: device, voiceProcessing: false, deliver)
-                cancellingEcho = false
-            } catch {
-                stop()
-                throw error
-            }
+            try build(engine, device: device, deliver)
         } catch {
             stop()
             throw error
         }
     }
 
-    private func build(_ engine: AVAudioEngine, device: AudioDeviceID, voiceProcessing: Bool,
-                       _ deliver: @escaping @Sendable (CapturedAudio) -> Void) throws {
+    private func build(_ engine: AVAudioEngine, device: AudioDeviceID, _ deliver: @escaping @Sendable (CapturedAudio) -> Void) throws {
         let input = engine.inputNode
-        if voiceProcessing {
-            // Before prepare. Voice processing follows the default devices, so the device isn't set below. Other audio
-            // (the call itself) must not be ducked while it runs.
-            try Self.guarded { try input.setVoiceProcessingEnabled(true) }
-            if #available(macOS 14.0, *) {
-                input.voiceProcessingOtherAudioDuckingConfiguration =
-                    AVAudioVoiceProcessingOtherAudioDuckingConfiguration(enableAdvancedDucking: false, duckingLevel: .min)
-            }
-        }
         // Order matters: prepare, set the device, then read the format.
         try Self.guarded { engine.prepare() }
         guard let unit = input.audioUnit else { throw CaptureError.micFailed("no input unit") }
-        if !voiceProcessing {
-            var id = device
-            AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &id,
-                                 UInt32(MemoryLayout<AudioDeviceID>.size))
-        }
+        var id = device
+        AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &id,
+                             UInt32(MemoryLayout<AudioDeviceID>.size))
         // The tap must run at the engine's input hardware rate, or AVFAudio raises. The node's output format can lag a
         // device switch (#70: USB mic at 48 kHz, node at 44.1 kHz), and the device's nominal rate can disagree with the
         // hardware mid Bluetooth A2DP ↔ HFP switch, so both are only fallbacks. The Resampler takes any rate.
@@ -137,7 +106,6 @@ final class MicCapture: @unchecked Sendable {
         if let observer { NotificationCenter.default.removeObserver(observer) }
         observer = nil
         bound = nil
-        cancellingEcho = false
         guard let engine else { return }
         _ = OatsCatchException { engine.inputNode.removeTap(onBus: 0) }
         _ = OatsCatchException { engine.stop() }
