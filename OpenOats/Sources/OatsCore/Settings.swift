@@ -18,6 +18,8 @@ public struct Settings: Codable, Sendable, Equatable {
     public var ignoredCallApps: [String] = []
     /// Name Meetings after the calendar event they happened in. nil until the user chooses, so the app can offer it once.
     public var titleFromCalendar: Bool?
+    /// Show a live preview while recording (ADR 0007). The Meeting file always comes from the full recording.
+    public var liveTranscript = true
 
     public init() {}
 
@@ -34,6 +36,7 @@ public struct Settings: Codable, Sendable, Equatable {
         askToRecordCalls = try c.decodeIfPresent(Bool.self, forKey: .askToRecordCalls) ?? true
         ignoredCallApps = try c.decodeIfPresent([String].self, forKey: .ignoredCallApps) ?? []
         titleFromCalendar = try c.decodeIfPresent(Bool.self, forKey: .titleFromCalendar)
+        liveTranscript = try c.decodeIfPresent(Bool.self, forKey: .liveTranscript) ?? true
     }
 
     /// The language a new Meeting is recorded in.

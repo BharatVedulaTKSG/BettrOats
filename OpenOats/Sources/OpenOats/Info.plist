@@ -44,6 +44,8 @@
     <key>SUFeedURL</key>
     <string>https://raw.githubusercontent.com/yazinsai/OpenOats/gh-pages/appcast.xml</string>
     <key>SUEnableAutomaticChecks</key>
+    <false/>
+    <key>OatsCustomBuild</key>
     <true/>
     <key>SUPublicEDKey</key>
     <string>RMSxoyjk8gEBvqmECGMvBLYQ7Kl7ptbacDBWSbsdgeI=</string>

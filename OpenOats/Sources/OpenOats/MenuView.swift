@@ -39,9 +39,12 @@ struct MenuView: View {
             if !model.queue.isEmpty { queue.transition(Theme.rise) }
             Theme.line.frame(height: 1)
             VStack(spacing: 0) {
+                if model.recorder != nil || LiveSession.shared.running {
+                    row("Live Transcript", "text.bubble", key: "l") { AppActions.openLiveWindow() }
+                }
                 row("Open OpenOats", "macwindow", key: "o") { AppActions.openMainWindow() }
                 row("Settings…", "gearshape", key: ",") { AppActions.openSettings() }
-                row("Check for Updates…", "arrow.down.circle") { Updater.shared.check() }
+                if Updater.enabled { row("Check for Updates…", "arrow.down.circle") { Updater.shared.check() } }
                 row("Quit OpenOats", "power", key: "q") { NSApp.terminate(nil) }
             }
             .padding(Theme.s1 + 2)

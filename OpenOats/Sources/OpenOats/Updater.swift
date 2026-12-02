@@ -5,11 +5,14 @@ import Sparkle
 @MainActor
 final class Updater {
     static let shared = Updater()
+    /// This build adds a live transcript (ADR 0007). Upstream's updates would replace it with a build without one,
+    /// so it never checks for them.
+    static let enabled = Bundle.main.object(forInfoDictionaryKey: "OatsCustomBuild") as? Bool != true
     private let updater = SPUUpdater(hostBundle: .main, applicationBundle: .main, userDriver: UserDriver(hostBundle: .main, delegate: nil), delegate: nil)
 
     /// Skipped unbundled (`swift run`) and in UI tests, where starting shows a modal error.
     func start() {
-        guard Bundle.main.bundleIdentifier != nil, ProcessInfo.processInfo.environment["OPENOATS_UI_TEST"] == nil else { return }
+        guard Self.enabled, Bundle.main.bundleIdentifier != nil, ProcessInfo.processInfo.environment["OPENOATS_UI_TEST"] == nil else { return }
         try? updater.start()
     }
 

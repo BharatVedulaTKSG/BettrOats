@@ -25,6 +25,12 @@ struct OpenOatsApp: App {
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1100, height: 760)
+        Window("Live Transcript", id: LiveSession.windowID) {
+            LiveTranscriptWindow(session: .shared, model: model)
+        }
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 560, height: 640)
+        .defaultPosition(.topTrailing)
         Window("Welcome to OpenOats", id: OnboardingView.windowID) { OnboardingView(model: .shared) }
             .windowStyle(.hiddenTitleBar)
             .windowResizability(.contentSize)
@@ -38,6 +44,7 @@ enum AppActions {
     static let mainWindowID = "main"
     static var openMainWindow: () -> Void = {}
     static var openSettings: () -> Void = {}
+    static var openLiveWindow: () -> Void = {}
 }
 
 /// The status item icon. Its environment is the first one SwiftUI builds, so it captures the window actions.
@@ -53,6 +60,10 @@ struct MenuBarLabel: View {
                 AppActions.openMainWindow = { [openWindow] in
                     Dock.show()
                     openWindow(id: AppActions.mainWindowID)
+                }
+                AppActions.openLiveWindow = { [openWindow] in
+                    Dock.show()
+                    openWindow(id: LiveSession.windowID)
                 }
                 AppActions.openSettings = { [openSettings] in
                     Dock.show()

@@ -54,6 +54,14 @@ struct GeneralTab: View {
                     .foregroundStyle(.secondary)
             }
             Section {
+                Toggle("Show a live transcript while recording", isOn: $model.settings.liveTranscript)
+                    .accessibilityIdentifier("settings.liveTranscript")
+            } header: { Text("Live transcript") } footer: {
+                Text("A preview of the conversation in its own window, transcribed on this Mac as people speak. "
+                    + "It keeps the speech model loaded during the call. The Meeting file is still written from the full recording.")
+                    .foregroundStyle(.secondary)
+            }
+            Section {
                 Toggle("Name Meetings after calendar events", isOn: model.calendarTitles)
                     .accessibilityIdentifier("settings.titleFromCalendar")
                 if model.calendarDenied {

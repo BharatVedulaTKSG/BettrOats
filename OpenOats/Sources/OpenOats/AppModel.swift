@@ -141,6 +141,7 @@ final class AppModel: ObservableObject {
                                           onEvent: { event in Task { @MainActor in AppModel.shared.handle(event) } })
             startedAt = Date()
             CallPrompt.withdraw(calls)
+            startLive()
         } catch {
             Notifier.post("Couldn't start recording", error.localizedDescription)
         }
@@ -153,8 +154,19 @@ final class AppModel: ObservableObject {
         lowDiskSpace = nil
         recordingCall = nil
         do { try recorder.stop() } catch { Notifier.post("The recording didn't close cleanly", error.localizedDescription) }
+        LiveSession.shared.finish()
         nameFromCalendar(recorder.folder)
         enqueue(recorder.folder)
+    }
+
+    /// With "Show a live transcript" on: the `oats live` child for the new recording, and its window (ADR 0007).
+    private func startLive() {
+        guard settings.load().liveTranscript, let recorder, let startedAt,
+              ProcessInfo.processInfo.environment["OATS_FAKE_CAPTURE"] != "1" else { return }
+        let process = Self.oatsChild("live", recorder.folder.id)
+        process.qualityOfService = .utility
+        LiveSession.shared.start(recorder.folder, startedAt: startedAt, child: process)
+        AppActions.openLiveWindow()
     }
 
     /// With "Name Meetings from your calendar" on, titles a just-recorded Meeting after the event it was part of,
@@ -205,6 +217,7 @@ final class AppModel: ObservableObject {
                 recordingCall = nil
             }
             Notifier.post("Recording stopped", reason)
+            LiveSession.shared.finish()
             nameFromCalendar(folder)
             enqueue(folder)
         }
@@ -294,6 +307,7 @@ final class AppModel: ObservableObject {
     func stopProcessingChild() {
         quitting = true
         child?.terminate()
+        LiveSession.shared.stop()
     }
 
     /// The API keys of the saved backends, for the child's stdin.

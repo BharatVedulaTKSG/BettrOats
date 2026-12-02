@@ -1,0 +1,246 @@
+import AppKit
+import OatsCore
+import SwiftUI
+
+/// The live preview of the Meeting being recorded (ADR 0007): an `oats live <id>` child whose JSON lines arrive here.
+/// Finals stay; each track's partial is replaced as it grows and dropped when its final lands.
+@MainActor
+final class LiveSession: ObservableObject {
+    static let windowID = "live"
+
+    @Published private(set) var finals: [LiveLine] = []
+    @Published private(set) var partials: [Track: LiveLine] = [:]
+    /// Set when the child can't run (an unsupported language, a model that won't load).
+    @Published private(set) var problem: String?
+    @Published private(set) var meetingID: String?
+    @Published private(set) var startedAt: Date?
+    @Published private(set) var running = false
+
+    private var child: Process?
+    private var buffer = Data()
+
+    /// Starts the child for a Meeting that just started recording. Lines already in its `live.jsonl` (none for a new
+    /// Meeting) are shown first.
+    func start(_ folder: MeetingFolder, startedAt: Date, child process: Process) {
+        stop()
+        finals = folder.readLiveLines()
+        partials = [:]
+        problem = nil
+        meetingID = folder.id
+        self.startedAt = startedAt
+        let output = Pipe(), errors = Pipe()
+        process.standardOutput = output
+        process.standardError = errors
+        output.fileHandleForReading.readabilityHandler = { handle in
+            let data = handle.availableData
+            Task { @MainActor in LiveSession.shared.receive(data) }
+        }
+        process.terminationHandler = { process in
+            let failed = process.terminationReason == .exit && process.terminationStatus != 0
+            let message = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+                .split(separator: "\n").last.map { $0.replacingOccurrences(of: "oats: ", with: "") }
+            output.fileHandleForReading.readabilityHandler = nil
+            Task { @MainActor in LiveSession.shared.ended(failed ? message ?? "The live transcript stopped." : nil) }
+        }
+        do {
+            try process.run()
+            child = process
+            running = true
+        } catch {
+            problem = "Couldn't start the live transcript: \(error.localizedDescription)"
+        }
+    }
+
+    /// At Stop: the child exits on its own once the Meeting leaves `recording`, after its last lines. It's killed only
+    /// if it hangs, so Processing gets the Neural Engine.
+    func finish() {
+        guard let child else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak child] in
+            if child?.isRunning == true { child?.terminate() }
+        }
+    }
+
+    func stop() {
+        child?.terminate()
+        child = nil
+        running = false
+    }
+
+    static let shared = LiveSession()
+
+    private func receive(_ data: Data) {
+        buffer.append(data)
+        while let newline = buffer.firstIndex(of: 0x0A) {
+            let line = buffer[buffer.startIndex..<newline]
+            buffer.removeSubrange(buffer.startIndex...newline)
+            if let live = LiveLine.decode(Data(line)) { apply(live) }
+        }
+    }
+
+    private func apply(_ line: LiveLine) {
+        switch line.kind {
+        case .partial:
+            partials[line.track] = line
+        case .final:
+            if let partial = partials[line.track], partial.start <= line.end { partials[line.track] = nil }
+            finals.append(line)
+        }
+    }
+
+    private func ended(_ problem: String?) {
+        child = nil
+        running = false
+        partials = [:]
+        if let problem { self.problem = problem }
+    }
+
+    /// Finals and partials in time order; a partial is the last thing its track said.
+    var lines: [(line: LiveLine, id: String)] {
+        let all = finals.enumerated().map { ($0.element, "f\($0.offset)") }
+            + partials.values.map { ($0, "p\($0.track.rawValue)") }
+        return all.sorted { $0.0.start < $1.0.start }.map { (line: $0.0, id: $0.1) }
+    }
+}
+
+/// The Live transcript window: time, speaker and text, newest at the bottom, following along unless you scroll up.
+struct LiveTranscriptWindow: View {
+    @ObservedObject var session: LiveSession
+    @ObservedObject var model: AppModel
+    @State private var follow = true
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            Theme.line.frame(height: 1)
+            if let problem = session.problem {
+                banner(problem)
+            }
+            transcript
+        }
+        .frame(minWidth: 420, minHeight: 320)
+        .background(Theme.canvas)
+    }
+
+    private var header: some View {
+        HStack(spacing: Theme.s3) {
+            if session.running {
+                LiveDot()
+                Text("Live").font(Theme.eyebrow).textCase(.uppercase).tracking(0.6).foregroundStyle(Theme.recording)
+            } else {
+                Text(session.finals.isEmpty ? "Live transcript" : "Recording ended")
+                    .font(Theme.eyebrow).textCase(.uppercase).tracking(0.6).foregroundStyle(Theme.ink2)
+            }
+            Spacer()
+            if session.running, let startedAt = session.startedAt {
+                Text(startedAt, style: .timer).font(Theme.meta.monospacedDigit()).foregroundStyle(Theme.ink2)
+            }
+            Button { follow.toggle() } label: {
+                Image(systemName: follow ? "arrow.down.to.line.compact" : "pause")
+            }
+            .buttonStyle(QuietButtonStyle(square: true))
+            .help(follow ? "Following the conversation. Click to stop scrolling." : "Click to follow the conversation again.")
+            if model.recorder != nil {
+                Button("Stop") { model.stop() }
+                    .buttonStyle(PillButtonStyle(tint: Theme.recording))
+            }
+        }
+        .padding(.horizontal, Theme.s4).padding(.vertical, Theme.s3)
+        .padding(.top, Theme.s4) // under the hidden title bar's traffic lights
+    }
+
+    private func banner(_ text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: Theme.s2) {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.attention)
+            Text(text).font(Theme.meta).foregroundStyle(Theme.ink).fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(Theme.s3).frame(maxWidth: .infinity, alignment: .leading)
+        .card(Theme.attention, radius: Theme.r2)
+        .padding(Theme.s4)
+    }
+
+    private var transcript: some View {
+        let lines = session.lines
+        return ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    if lines.isEmpty {
+                        empty
+                    }
+                    ForEach(Array(lines.enumerated()), id: \.element.id) { index, item in
+                        let continued = index > 0 && lines[index - 1].line.track == item.line.track
+                        LiveRow(line: item.line, continued: continued)
+                            .id(item.id)
+                            .transition(Theme.rise)
+                    }
+                    Color.clear.frame(height: Theme.s4).id("end")
+                }
+                .padding(.horizontal, Theme.s5)
+                .frame(maxWidth: Theme.measure + 2 * Theme.s5, alignment: .leading)
+                .frame(maxWidth: .infinity)
+                .animation(Theme.gentle, value: lines.map(\.id))
+            }
+            .onChange(of: lines.map { "\($0.id)\($0.line.text.count)" }) {
+                guard follow else { return }
+                withAnimation(Theme.gentle) { proxy.scrollTo("end", anchor: .bottom) }
+            }
+        }
+    }
+
+    private var empty: some View {
+        VStack(alignment: .leading, spacing: Theme.s2) {
+            Text(session.running ? "Listening…" : "Nothing yet").font(Theme.heading).foregroundStyle(Theme.ink)
+            Text(session.running
+                ? "Lines appear a few seconds after someone speaks. The Meeting file is written from the full recording after you stop."
+                : "Start a recording and the conversation shows up here as it happens.")
+                .font(Theme.ui).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.top, Theme.s6)
+    }
+}
+
+/// One line: time and speaker in a narrow gutter, the text at reading size. A partial is quieter, with a caret.
+private struct LiveRow: View {
+    let line: LiveLine
+    let continued: Bool
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: Theme.s4) {
+            VStack(alignment: .trailing, spacing: 2) {
+                if !continued {
+                    Text(line.speaker).font(Theme.eyebrow).textCase(.uppercase).tracking(0.6)
+                        .foregroundStyle(MeetingFileView.color(line.speaker))
+                }
+                Text(Self.time(line.start)).font(Theme.mono).foregroundStyle(Theme.ink3)
+            }
+            .frame(width: 52, alignment: .trailing)
+            (Text(line.text) + Text(line.kind == .partial ? " ▍" : "").foregroundColor(MeetingFileView.color(line.speaker)))
+                .font(Theme.reading)
+                .foregroundStyle(line.kind == .partial ? Theme.ink2 : Theme.ink)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.top, continued ? Theme.s2 : Theme.s4)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(line.speaker) at \(Self.time(line.start)): \(line.text)\(line.kind == .partial ? ", still speaking" : "")")
+    }
+
+    static func time(_ seconds: TimeInterval) -> String {
+        Duration.seconds(seconds).formatted(.time(pattern: seconds >= 3600 ? .hourMinuteSecond : .minuteSecond))
+    }
+}
+
+/// A recording-red dot that breathes while the transcript is live (still with Reduce Motion).
+private struct LiveDot: View {
+    @State private var on = false
+
+    var body: some View {
+        Circle().fill(Theme.recording).frame(width: 8, height: 8)
+            .opacity(Theme.reduceMotion ? 1 : (on ? 1 : 0.35))
+            .onAppear {
+                guard !Theme.reduceMotion else { return }
+                withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) { on = true }
+            }
+            .accessibilityHidden(true)
+    }
+}
