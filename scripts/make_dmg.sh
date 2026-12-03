@@ -2,7 +2,7 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-APP_PATH="dist/OpenOats.app"
+APP_PATH="dist/BettrOats.app"
 DMG_PATH="dist/OpenOats.dmg"
 
 if [[ ! -d "$APP_PATH" ]]; then
@@ -55,7 +55,7 @@ tell application "Finder"
     set viewOptions to the icon view options of container window
     set arrangement of viewOptions to not arranged
     set icon size of viewOptions to 80
-    set position of item "OpenOats.app" of container window to {120, 150}
+    set position of item "BettrOats.app" of container window to {120, 150}
     set position of item "Applications" of container window to {420, 150}
     close
     open

@@ -20,7 +20,7 @@ struct OpenOatsApp: App {
             MenuBarLabel(recording: model.recorder != nil)
         }
         .menuBarExtraStyle(.window)
-        Window("OpenOats", id: AppActions.mainWindowID) {
+        Window("BettrOats", id: AppActions.mainWindowID) {
             MeetingsWindow(model: model)
         }
         .windowStyle(.hiddenTitleBar)
@@ -31,7 +31,7 @@ struct OpenOatsApp: App {
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 560, height: 640)
         .defaultPosition(.topTrailing)
-        Window("Welcome to OpenOats", id: OnboardingView.windowID) { OnboardingView(model: .shared) }
+        Window("Welcome to BettrOats", id: OnboardingView.windowID) { OnboardingView(model: .shared) }
             .windowStyle(.hiddenTitleBar)
             .windowResizability(.contentSize)
         Settings { SettingsView(model: .shared) }
@@ -55,7 +55,7 @@ struct MenuBarLabel: View {
 
     var body: some View {
         Image(nsImage: Self.icon(recording: recording))
-            .accessibilityLabel(recording ? "OpenOats, recording" : "OpenOats")
+            .accessibilityLabel(recording ? "BettrOats, recording" : "BettrOats")
             .onAppear {
                 AppActions.openMainWindow = { [openWindow] in
                     Dock.show()

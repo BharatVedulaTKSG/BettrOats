@@ -45,7 +45,7 @@ public enum ClaudeConnection {
         guard let data = try? Data(contentsOf: url) else { return nil }
         if data.allSatisfy({ $0 == 0x20 || $0 == 0x0A || $0 == 0x0D || $0 == 0x09 }) { return [:] }
         guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw ConnectionError("Claude's settings file isn't in a format OpenOats understands, so it was left alone.")
+            throw ConnectionError("Claude's settings file isn't in a format BettrOats understands, so it was left alone.")
         }
         return json
     }

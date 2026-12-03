@@ -39,7 +39,7 @@ public struct MeetingStatus: Codable, Sendable, Equatable {
 public enum MeetingError: LocalizedError {
     case busy
 
-    public var errorDescription: String? { "This Meeting is being recorded or processed by another OpenOats." }
+    public var errorDescription: String? { "This Meeting is being recorded or processed by another BettrOats." }
 }
 
 /// An exclusive `flock` on a Meeting folder, held by whoever records or processes it. The system drops it when the

@@ -11,7 +11,7 @@ set -euo pipefail
 # For smoke checks without code signing or installation:
 #   SKIP_SIGN=1 SKIP_INSTALL=1 ./scripts/build_swift_app.sh
 #
-# To build and sign into dist/OpenOats.app without replacing /Applications/OpenOats.app:
+# To build and sign into dist/BettrOats.app without replacing /Applications/BettrOats.app:
 #   SKIP_INSTALL=1 ./scripts/build_swift_app.sh
 #
 # The bundle version is derived from the latest git tag; override explicitly with:
@@ -25,7 +25,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT_DIR="$(pwd)"
 SWIFT_DIR="$ROOT_DIR/OpenOats"
-APP_NAME="OpenOats"
+APP_NAME="BettrOats"
 BUNDLE_ID="com.openoats.app"
 SKIP_SIGN="${SKIP_SIGN:-0}"
 SKIP_INSTALL="${SKIP_INSTALL:-0}"
@@ -86,12 +86,22 @@ else
   echo "Warning: no git tag found and APP_VERSION unset; bundle keeps placeholder version"
 fi
 
-# Copy app icon
+# App icon: the Icon Composer icon (OpenOats/Icon/AppIcon.icon), compiled to Assets.car (Liquid Glass, light,
+# dark and tinted) plus AppIcon.icns. Without Xcode's actool, the committed AppIcon.icns is used.
+ICON_SOURCE="$SWIFT_DIR/Icon/AppIcon.icon"
 ICON_PATH="$SWIFT_DIR/Sources/OpenOats/Assets/AppIcon.icns"
-if [[ -f "$ICON_PATH" ]]; then
+ICON_OUT="$(mktemp -d)"
+if xcrun --find actool >/dev/null 2>&1 && xcrun actool "$ICON_SOURCE" --compile "$ICON_OUT" --app-icon AppIcon \
+    --enable-on-demand-resources NO --development-region en --target-device mac --platform macosx \
+    --minimum-deployment-target 26.0 --output-partial-info-plist "$ICON_OUT/partial.plist" >/dev/null 2>&1 \
+    && [[ -f "$ICON_OUT/Assets.car" ]]; then
+  cp "$ICON_OUT/Assets.car" "$ICON_OUT/AppIcon.icns" "$APP_DIR/Contents/Resources/"
+  echo "App icon compiled from AppIcon.icon"
+elif [[ -f "$ICON_PATH" ]]; then
   cp "$ICON_PATH" "$APP_DIR/Contents/Resources/AppIcon.icns"
   echo "App icon copied"
 fi
+rm -rf "$ICON_OUT"
 
 # Copy Sparkle framework
 SPARKLE_ARTIFACT_DIR="$SWIFT_DIR/.build/artifacts/sparkle/Sparkle/Sparkle.xcframework/macos-arm64_x86_64"

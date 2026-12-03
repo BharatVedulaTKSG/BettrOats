@@ -46,7 +46,7 @@ public final class MCPServer {
             result = [
                 "protocolVersion": Self.versions.contains(asked) ? asked : "2025-06-18",
                 "capabilities": ["tools": ["listChanged": false]],
-                "serverInfo": ["name": Self.name, "title": "OpenOats", "version": version],
+                "serverInfo": ["name": Self.name, "title": "BettrOats", "version": version],
                 "instructions": Self.instructions,
             ]
         case "ping": result = [:]
@@ -74,7 +74,7 @@ public final class MCPServer {
     // MARK: Tools
 
     static let instructions = """
-        OpenOats records and transcribes the user's calls on their Mac. Each Meeting has a Meeting file: a title, date, \
+        BettrOats (a build of OpenOats) records and transcribes the user's calls on their Mac. Each Meeting has a Meeting file: a title, date, \
         participants, notes when there are any, and a transcript with timestamped lines labelled You (the user), a \
         participant's name, Speaker N or Them. Use list_meetings to find a Meeting, get_meeting to read it, \
         search_meetings to find what was said across Meetings, and get_live_transcript during a call.

@@ -37,7 +37,7 @@ final class SettingsModel: ObservableObject {
     func forgetVoices() {
         let alert = NSAlert()
         alert.messageText = "Forget \(rememberedVoices) remembered voice\(rememberedVoices == 1 ? "" : "s")?"
-        alert.informativeText = "OpenOats will no longer recognise these people by their voice. Names already in your Meetings stay."
+        alert.informativeText = "BettrOats will no longer recognise these people by their voice. Names already in your Meetings stay."
         alert.addButton(withTitle: "Forget All")
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn else { return }

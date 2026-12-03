@@ -135,7 +135,7 @@ struct PermissionsSection: View {
             }
             if s.separateSpeakers && s.teamsSpeakerNames && s.teamsSpeakingRing {
                 row("Screen Recording", "rectangle.dashed.badge.record", allowed: model.screenRecording, url: TeamsRing.privacySettings,
-                    why: "To see Teams' speaking ring. Takes effect after OpenOats restarts.")
+                    why: "To see Teams' speaking ring. Takes effect after BettrOats restarts.")
             }
             if model.calendarAllowed || model.calendarDenied {
                 row("Calendars", "calendar", allowed: model.calendarAllowed, url: CalendarTitles.privacySettings,

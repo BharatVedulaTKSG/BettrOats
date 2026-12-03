@@ -150,7 +150,7 @@ enum CaptureError: LocalizedError {
         case .noOutputDevice: "No audio output device is currently available."
         case let .micFailed(reason): "The microphone could not start: \(reason)."
         case let .tapCreationFailed(s):
-            "System audio capture could not start. Enable System Audio Recording for OpenOats in System Settings > Privacy & Security (OSStatus \(s))."
+            "System audio capture could not start. Enable System Audio Recording for BettrOats in System Settings > Privacy & Security (OSStatus \(s))."
         case let .aggregateDeviceCreationFailed(s): "Unable to create the Core Audio aggregate device (OSStatus \(s))."
         case let .tapFormatUnavailable(s): "Unable to inspect the system audio tap format (OSStatus \(s))."
         case let .ioProcCreationFailed(s): "Unable to create the system audio IO callback (OSStatus \(s))."

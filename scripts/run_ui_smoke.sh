@@ -11,7 +11,7 @@ SMOKE_APP="$PWD/.build/ui-smoke/OpenOats.app"
 
 if [[ -z "${OATS_APP:-}" ]]; then
   SKIP_SIGN=1 SKIP_INSTALL=1 ./scripts/build_swift_app.sh
-  OATS_APP="$PWD/dist/OpenOats.app"
+  OATS_APP="$PWD/dist/BettrOats.app"
 fi
 rm -rf "$SMOKE_APP"
 mkdir -p "$(dirname "$SMOKE_APP")"

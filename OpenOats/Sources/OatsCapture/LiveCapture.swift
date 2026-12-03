@@ -49,7 +49,7 @@ public final class LiveCapture: CaptureSource, @unchecked Sendable {
                 onProblem(micProblem)
             }
             IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleSystemSleep as CFString, IOPMAssertionLevel(kIOPMAssertionLevelOn),
-                                        "OpenOats is recording a meeting" as CFString, &assertion)
+                                        "BettrOats is recording a meeting" as CFString, &assertion)
             listen(kAudioHardwarePropertyDefaultInputDevice) { $0.routeChanged(rebuildMic: true) }
             // The tap is bound to the output device's UID. Output changes (Bluetooth A2DP ↔ HFP) can also silence the
             // mic; rebuilding it here would cost ~0.5 s of speech each time, so the watchdog handles that, with every mic

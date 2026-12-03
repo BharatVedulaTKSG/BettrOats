@@ -1,0 +1,95 @@
+{
+  "fill": {
+    "linear-gradient": [
+      "srgb:0.66667,0.75294,0.62353,1.00000",
+      "srgb:0.43529,0.54902,0.41176,1.00000"
+    ],
+    "orientation": {
+      "start": {
+        "x": 0.5,
+        "y": 0.0
+      },
+      "stop": {
+        "x": 0.5,
+        "y": 1.0
+      }
+    }
+  },
+  "groups": [
+    {
+      "name": "Top leaf",
+      "layers": [
+        {
+          "image-name": "leaf-top.svg",
+          "name": "top leaf",
+          "glass": true,
+          "fill": {
+            "linear-gradient": [
+              "srgb:1.00000,1.00000,1.00000,1.00000",
+              "srgb:0.93333,0.95686,0.91765,1.00000"
+            ],
+            "orientation": {
+              "start": {
+                "x": 0.5,
+                "y": 0.0
+              },
+              "stop": {
+                "x": 0.5,
+                "y": 1.0
+              }
+            }
+          }
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.5
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.15
+      },
+      "specular": true
+    },
+    {
+      "name": "Side leaves",
+      "layers": [
+        {
+          "image-name": "leaves-side.svg",
+          "name": "side leaves",
+          "glass": true,
+          "fill": {
+            "linear-gradient": [
+              "srgb:0.96078,0.97647,0.94510,1.00000",
+              "srgb:0.84706,0.89804,0.82353,1.00000"
+            ],
+            "orientation": {
+              "start": {
+                "x": 0.5,
+                "y": 0.0
+              },
+              "stop": {
+                "x": 0.5,
+                "y": 1.0
+              }
+            }
+          }
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.5
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.1
+      },
+      "specular": true
+    }
+  ],
+  "supported-platforms": {
+    "squares": [
+      "macOS"
+    ]
+  }
+}
