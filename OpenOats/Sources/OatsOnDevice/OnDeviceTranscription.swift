@@ -83,9 +83,13 @@ public final class OnDeviceTranscription: TranscriptionBackend, @unchecked Senda
     }
 
     public func transcribe(_ audio: URL, language: String?) async throws -> [TimedSegment] {
+        try await transcribe(samples: try TrackAudio.samples(of: audio), language: language)
+    }
+
+    /// The same, for samples already in memory (the draft written during a call).
+    public func transcribe(samples: [Float], language: String?) async throws -> [TimedSegment] {
         let language = Self.languageCode(language ?? self.language)
         model = .resolve(choice, language: language)
-        let samples = try TrackAudio.samples(of: audio)
         guard samples.count >= 16_000 else { return [] } // both models reject < 1 s
         try await download()
         if let version = model.parakeetVersion {
@@ -116,9 +120,10 @@ public final class OnDeviceTranscription: TranscriptionBackend, @unchecked Senda
                 let segments = Self.segments(shifted)
                 var texts = segments.map(\.text)
                 VocabularyBooster.apply(await booster.replacements(result.text, tokens: result.tokenTimings ?? [], samples: audio), to: &texts)
-                boosted += zip(segments, texts).map { TimedSegment(start: $0.start, end: $0.end, text: $1) }
+                boosted += zip(segments, texts).map { var s = $0; s.text = $1; return s }
             }
-            return booster == nil ? Self.segments(tokens) : boosted
+            let segments = booster == nil ? Self.segments(tokens) : boosted
+            return await secondOpinion(segments, samples: samples, language: language)
         }
         if whisper == nil {
             whisper = try await WhisperKit(WhisperKitConfig(model: Self.whisperVariant, modelRepo: Self.whisperRepo,
@@ -136,9 +141,64 @@ public final class OnDeviceTranscription: TranscriptionBackend, @unchecked Senda
         }.filter { !$0.text.isEmpty && Self.isAudible($0, in: samples) }
     }
 
+    /// Lines Parakeet is less sure of than this get a second opinion (about 6–9% of words on real calls).
+    public static let unsureBelow = 0.75
+    private var second: AsrManager?
+    private var secondTried = false
+
+    /// The confidence-aware pass: in English, each line Parakeet v3 was unsure of is read again by Parakeet v2
+    /// (English only, often a little more accurate there) with 2.5 s of audio either side, and the surer reading
+    /// wins. Lines it is sure of, and other languages, stay as they are. Without v2 (no network at first use), nothing
+    /// changes.
+    private func secondOpinion(_ segments: [TimedSegment], samples: [Float], language: String) async -> [TimedSegment] {
+        guard model == .parakeet, language == "en",
+              segments.contains(where: { ($0.confidence ?? 1) < Self.unsureBelow }) else { return segments }
+        if !secondTried {
+            secondTried = true
+            let v2 = OnDeviceModel.parakeetV2
+            if !AsrModels.modelsExist(at: parakeetDirectory(v2), version: .v2) {
+                try? await AsrModels.download(to: parakeetDirectory(v2), version: .v2) { _ in }
+            }
+            if let models = try? await AsrModels.load(from: parakeetDirectory(v2), version: .v2) {
+                let asr = AsrManager(config: .default)
+                if (try? await asr.loadModels(models)) != nil { second = asr }
+            }
+        }
+        guard let second else { return segments }
+        var out = segments
+        for (i, line) in segments.enumerated() where (line.confidence ?? 1) < Self.unsureBelow && line.end - line.start >= 0.5 {
+            let from = max(0, Int((line.start - 2.5) * 16_000)), to = min(samples.count, Int((line.end + 2.5) * 16_000))
+            guard to - from >= 16_000, to - from <= 240_000,
+                  let tokens = try? await second.transcribe(Array(samples[from..<to]), source: .system).tokenTimings else { continue }
+            let offset = Double(from) / 16_000
+            let inside = tokens.filter {
+                let middle = ($0.startTime + $0.endTime) / 2 + offset
+                return middle >= line.start - 0.15 && middle <= line.end + 0.15
+            }
+            guard !inside.isEmpty else { continue }
+            // A window can start mid-sentence: drop punctuation left over from the word before.
+            let text = inside.map(\.token).joined().replacingOccurrences(of: "▁", with: " ")
+                .trimmingCharacters(in: .whitespaces.union(CharacterSet(charactersIn: ".,?!;:")))
+                + (line.text.last.map { ".?!".contains($0) ? String($0) : "" } ?? "")
+            let confidence = Double(inside.map(\.confidence).reduce(0, +)) / Double(inside.count)
+            if ProcessInfo.processInfo.environment["OATS_DEBUG_SECOND"] == "1" {
+                FileHandle.standardError.write(Data(String(format: "second opinion %.2f→%.2f: %@ ⇒ %@\n", line.confidence ?? 0, confidence,
+                                                           line.text, text).utf8))
+            }
+            if text.count > 1, confidence > (line.confidence ?? 0) + 0.1 {
+                out[i].text = text
+                out[i].confidence = confidence
+            }
+        }
+        return out
+    }
+
     public func unload() async {
         await parakeet?.cleanup()
         parakeet = nil
+        await second?.cleanup()
+        second = nil
+        secondTried = false
         booster = nil
         boosterTried = false
         await whisper?.unloadModels()
@@ -146,7 +206,7 @@ public final class OnDeviceTranscription: TranscriptionBackend, @unchecked Senda
     }
 
     /// Splits samples into pieces of at most 15 s (Parakeet's single pass), cut in the quietest 0.5 s after 5 s.
-    static func pieces(_ samples: [Float]) -> [Range<Int>] {
+    public static func pieces(_ samples: [Float]) -> [Range<Int>] {
         let window = 240_000, minimum = 80_000, quiet = 8_000
         var out: [Range<Int>] = [], start = 0
         while samples.count - start > window {
@@ -175,28 +235,33 @@ public final class OnDeviceTranscription: TranscriptionBackend, @unchecked Senda
 
     /// Groups Parakeet's tokens (a leading space or `▁` starts a word) into segments, cut after sentence punctuation or a pause.
     static func segments(_ tokens: [TokenTiming]) -> [TimedSegment] {
-        var out: [TimedSegment] = []
-        var current: TimedSegment?
+        var out: [(segment: TimedSegment, confidences: [Float])] = []
+        var current: (segment: TimedSegment, confidences: [Float])?
         for token in tokens {
             let piece = token.token.replacingOccurrences(of: "▁", with: " ")
-            if var segment = current {
+            if var open = current {
                 let newWord = piece.hasPrefix(" ")
-                let sentenceEnd = segment.text.last.map { ".?!".contains($0) } ?? false
-                if newWord && (sentenceEnd || token.startTime - segment.end > segmentGap) {
-                    out.append(segment)
-                    current = TimedSegment(start: token.startTime, end: token.endTime, text: piece)
+                let sentenceEnd = open.segment.text.last.map { ".?!".contains($0) } ?? false
+                if newWord && (sentenceEnd || token.startTime - open.segment.end > segmentGap) {
+                    out.append(open)
+                    current = (TimedSegment(start: token.startTime, end: token.endTime, text: piece), [token.confidence])
                     continue
                 }
-                segment.text += piece
-                segment.end = token.endTime
-                current = segment
+                open.segment.text += piece
+                open.segment.end = token.endTime
+                open.confidences.append(token.confidence)
+                current = open
             } else {
-                current = TimedSegment(start: token.startTime, end: token.endTime, text: piece)
+                current = (TimedSegment(start: token.startTime, end: token.endTime, text: piece), [token.confidence])
             }
         }
         if let current { out.append(current) }
-        return out.map { TimedSegment(start: $0.start, end: $0.end, text: $0.text.trimmingCharacters(in: .whitespaces)) }
-            .filter { !$0.text.isEmpty }
+        return out.map { open in
+            let mean = open.confidences.isEmpty ? nil : Double(open.confidences.reduce(0, +)) / Double(open.confidences.count)
+            return TimedSegment(start: open.segment.start, end: open.segment.end,
+                                text: open.segment.text.trimmingCharacters(in: .whitespaces), confidence: mean)
+        }
+        .filter { !$0.text.isEmpty }
     }
 }
 

@@ -161,6 +161,7 @@ final class AppModel: ObservableObject {
             // A Call already on: this recording is of it, so it stops when the Call ends (record(_:) may name another).
             recordingCall = calls.last
             startLive()
+            startDraft()
             startTitles()
         } catch {
             Notifier.post("Couldn't start recording", error.localizedDescription)
@@ -181,6 +182,14 @@ final class AppModel: ObservableObject {
     }
 
     /// With "Show a live transcript" on: the `oats live` child for the new recording, and its window (ADR 0007).
+    /// Transcribes the recording in the background as it grows, so the Meeting file is ready seconds after Stop.
+    private func startDraft() {
+        guard let recorder, settings.load().transcription.type == .onDevice,
+              ProcessInfo.processInfo.environment["OATS_FAKE_CAPTURE"] != "1" else { return }
+        let process = Self.oatsChild("draft", recorder.folder.id)
+        try? process.run()
+    }
+
     private func startLive(fromNow: Bool = false) {
         guard settings.load().liveTranscript, let recorder, let startedAt,
               ProcessInfo.processInfo.environment["OATS_FAKE_CAPTURE"] != "1" else { return }

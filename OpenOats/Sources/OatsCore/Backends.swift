@@ -7,12 +7,15 @@ public struct TimedSegment: Codable, Sendable, Equatable {
     public var text: String
     /// Speaker label from a backend that separates speakers itself; nil otherwise.
     public var speaker: String?
+    /// How sure the recogniser was (0…1, the mean over its tokens); nil when it doesn't say.
+    public var confidence: Double?
 
-    public init(start: TimeInterval, end: TimeInterval, text: String, speaker: String? = nil) {
+    public init(start: TimeInterval, end: TimeInterval, text: String, speaker: String? = nil, confidence: Double? = nil) {
         self.start = start
         self.end = end
         self.text = text
         self.speaker = speaker
+        self.confidence = confidence
     }
 }
 

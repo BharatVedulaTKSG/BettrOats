@@ -70,6 +70,13 @@ public struct TrackTail: Sendable {
     }
 
     /// Samples in [-1, 1] appended since the last call; empty when nothing new (or the file isn't there yet).
+    /// Starts `samples` into the file (16-bit samples), e.g. after work done before a restart.
+    @discardableResult
+    public mutating func skip(samples: Int) -> Int {
+        offset = UInt64(max(0, samples)) * 2
+        return samples
+    }
+
     public mutating func readNew() -> [Float] {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return [] }
         defer { try? handle.close() }

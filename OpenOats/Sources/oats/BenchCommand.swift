@@ -67,3 +67,28 @@ func benchCommand(_ id: String, seconds: Double, engines: [String]) async throws
                      finals.count, duration / max(compute, 0.001), wer.rate * 100, load))
     }
 }
+
+/// `oats bench <meeting-id> --confidence`: how sure Parakeet is, line by line, over a Meeting's System track.
+func confidenceCommand(_ id: String, seconds: Double) async throws {
+    guard let folder = meetingStore.folder(id: id), let audio = folder.trackFiles(.system).first else {
+        throw CLIError("No Meeting \(id) with a System track.")
+    }
+    let samples = Array(try TrackAudio.samples(of: audio).prefix(Int(seconds * 16_000)))
+    let engine = OnDeviceTranscription(language: "en", choice: nil)
+    let start = Date()
+    let segments = try await engine.transcribe(samples: samples, language: "en")
+    await engine.unload()
+    let values = segments.compactMap(\.confidence).sorted()
+    print("\(segments.count) lines in \(String(format: "%.1f", Date().timeIntervalSince(start))) s")
+    for edge in stride(from: 0.3, through: 1.0, by: 0.1) {
+        let n = values.filter { $0 < edge && $0 >= edge - 0.1 }.count
+        print(String(format: "%.1f–%.1f  %4d  %@", edge - 0.1, edge, n, String(repeating: "#", count: n)))
+    }
+    print(String(format: "below 0.2: %d", values.filter { $0 < 0.2 }.count))
+    let words = segments.map { ($0.confidence ?? 1, $0.text.split(separator: " ").count) }
+    for threshold in [0.5, 0.6, 0.7, 0.8] {
+        let low = words.filter { $0.0 < threshold }
+        print(String(format: "under %.1f: %d lines, %d words (%.0f%% of words)", threshold, low.count, low.map(\.1).reduce(0, +),
+                     100 * Double(low.map(\.1).reduce(0, +)) / Double(max(1, words.map(\.1).reduce(0, +)))))
+    }
+}

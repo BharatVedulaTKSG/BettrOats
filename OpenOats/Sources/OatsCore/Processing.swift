@@ -114,7 +114,7 @@ public enum Processing {
                             audio = cleaned ?? audio
                         }
                         defer { if let cleaned { try? FileManager.default.removeItem(at: cleaned.deletingLastPathComponent()) } }
-                        let segments = try await options.transcription.transcribe(audio, language: status.language).map {
+                        let segments = try await transcribeTrack(folder, track, audio: audio, options: options, language: status.language).map {
                             var segment = $0
                             segment.text = options.vocabulary.apply(segment.text)
                             return segment
@@ -178,7 +178,7 @@ public enum Processing {
     /// Clears all checkpoints so the next run starts over (e.g. with a different backend); the Meeting file is kept.
     /// Voices are separated again, so their names are re-derived (remembered voices bring back the ones you named).
     public static func prepareReprocess(_ folder: MeetingFolder) throws {
-        for name in Track.allCases.map(\.rawValue) + ["speakers", "transcript", "notes"] {
+        for name in Track.allCases.map(\.rawValue) + Track.allCases.map(DraftTranscript.name) + ["speakers", "transcript", "notes"] {
             try? FileManager.default.removeItem(at: folder.checkpointURL(name))
         }
         try folder.updateStatus {
@@ -342,6 +342,26 @@ public enum Processing {
     static func clock(_ t: TimeInterval) -> String {
         let s = Int(t)
         return String(format: "%02d:%02d:%02d", s / 3600, s / 60 % 60, s % 60)
+    }
+
+    /// A track's segments: the draft written during the recording (`oats draft`) plus the rest, transcribed now, when
+    /// the draft is by the same engine; otherwise the whole track.
+    static func transcribeTrack(_ folder: MeetingFolder, _ track: Track, audio: URL, options: ProcessingOptions,
+                                language: String?) async throws -> [TimedSegment] {
+        guard let draft = folder.readDraft(track), draft.cursor >= 16_000, draft.engine == options.transcription.name else {
+            return try await options.transcription.transcribe(audio, language: language)
+        }
+        let samples = try TrackAudio.samples(of: audio)
+        guard draft.cursor < samples.count else { return draft.segments }
+        let tail = folder.url.appendingPathComponent("draft-tail", isDirectory: true)
+        try FileManager.default.createDirectory(at: tail, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tail) }
+        let url = tail.appendingPathComponent("\(track.rawValue).pcm")
+        let rest = samples[draft.cursor...].map { Int16(max(-1, min(1, $0)) * 32767) }
+        try rest.withUnsafeBufferPointer { Data(buffer: $0) }.write(to: url)
+        let offset = Double(draft.cursor) / TrackAudio.sampleRate
+        let more = try await options.transcription.transcribe(url, language: language)
+        return draft.segments + more.map { var s = $0; s.start += offset; s.end += offset; return s }
     }
 
     /// Clears the Notes so the next run writes them again (`oats notes`, or after changing the Notes backend).

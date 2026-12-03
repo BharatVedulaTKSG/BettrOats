@@ -117,7 +117,7 @@ public struct MeetingFolder: Sendable, Hashable {
         return try? JSONDecoder.oats.decode(T.self, from: data)
     }
 
-    func writeCheckpoint<T: Encodable>(_ name: String, _ value: T) throws {
+    public func writeCheckpoint<T: Encodable>(_ name: String, _ value: T) throws {
         try JSONEncoder.oats.encode(value).write(to: checkpointURL(name), options: .atomic)
     }
 }
