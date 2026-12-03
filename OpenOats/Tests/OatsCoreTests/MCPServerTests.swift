@@ -133,6 +133,13 @@ import Testing
         #expect(try String(contentsOf: config, encoding: .utf8) == "not json {")
     }
 
+    @Test func anEntryForAMovedAppFollowsIt() throws {
+        try ClaudeConnection.addToDesktop(command: "/Applications/OpenOats.app/Contents/MacOS/oats", config: config)
+        #expect(ClaudeConnection.followMovedApp(command: "/Applications/BettrOats.app/Contents/MacOS/oats", config: config))
+        #expect(ClaudeConnection.isInDesktop(command: "/Applications/BettrOats.app/Contents/MacOS/oats", config: config))
+        #expect(!ClaudeConnection.followMovedApp(command: "/Applications/BettrOats.app/Contents/MacOS/oats", config: config))
+    }
+
     @Test func installCreatesTheFileWhenMissing() throws {
         try ClaudeConnection.addToDesktop(command: "/x/oats", config: config)
         #expect(ClaudeConnection.isInDesktop(command: "/x/oats", config: config))

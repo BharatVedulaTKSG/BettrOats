@@ -4,16 +4,34 @@ import OatsCapture
 import OatsCore
 import SwiftUI
 
-/// First-run setup over a blurred screen: welcome and consent, permissions, Claude, Vocabulary (optional), done.
-/// Shown at launch until the recording-consent acknowledgement is stored; `OnboardingPanel` hosts it.
-/// Which onboarding page shows, and which way the last move went (so pages slide the way you're going).
+/// Which onboarding page shows, and which way the last move went (so pages move the way you're going).
 @MainActor
 final class OnboardingFlow: ObservableObject {
     @Published var step = OnboardingView.Step.welcome
     @Published var forward = true
     @Published var consent = false
+    /// Set as onboarding closes: the content lifts away before the blur fades.
+    @Published var leaving = false
 }
 
+/// Motion for onboarding, in one place. Onboarding is seen once, so it may carry a little delight; everything still
+/// settles fast, exits faster than it enters, and becomes a plain cross-fade with Reduce Motion.
+enum Motion {
+    static var reduced: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    /// Enter: critically damped, no overshoot.
+    static var enter: Animation { reduced ? .easeOut(duration: 0.2) : .spring(duration: 0.5, bounce: 0) }
+    /// Exit: quicker than enter, strong ease-out.
+    static var exit: Animation { reduced ? .easeOut(duration: 0.15) : .timingCurve(0.23, 1, 0.32, 1, duration: 0.18) }
+    /// State changes the user caused (a permission granted, the active dot moving).
+    static var settle: Animation { reduced ? .easeOut(duration: 0.2) : .spring(duration: 0.4, bounce: 0) }
+    /// The one playful moment: the oat leaves growing.
+    static var grow: Animation { reduced ? .easeOut(duration: 0.2) : .spring(duration: 0.6, bounce: 0.22) }
+    /// Press feedback.
+    static let press = Animation.timingCurve(0.23, 1, 0.32, 1, duration: 0.12)
+}
+
+/// First-run setup over a blurred screen: welcome and consent, permissions, Claude, Vocabulary (optional), done.
+/// Shown at launch until the recording-consent acknowledgement is stored; `OnboardingPanel` hosts it.
 struct OnboardingView: View {
     enum Step: Int, CaseIterable { case welcome, permissions, claude, vocabulary, done }
 
@@ -21,50 +39,63 @@ struct OnboardingView: View {
     @ObservedObject var flow: OnboardingFlow
     @ObservedObject private var app = AppModel.shared
     var finish: () -> Void
-    private var step: Step { flow.step }
-    private var forward: Bool { flow.forward }
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var shown = false
+    @Namespace private var dots
 
-    /// Critically damped: settles without bounce (Apple's default for UI that wasn't flung).
-    private var settle: Animation { reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.42, dampingFraction: 1) }
+    private var step: Step { flow.step }
 
     var body: some View {
-        VStack(spacing: 0) {
-            Spacer(minLength: 40)
-            ZStack {
-                page(step)
-                    .id(step)
-                    .transition(transition)
+        ZStack {
+            // A breath of sage over the blur, so the backdrop reads as BettrOats rather than grey.
+            RadialGradient(colors: [OatMark.sageTop.opacity(0.28), .clear], center: .topLeading, startRadius: 0, endRadius: 900)
+            RadialGradient(colors: [OatMark.sageBottom.opacity(0.22), .clear], center: .bottomTrailing, startRadius: 0, endRadius: 900)
+            VStack(spacing: 0) {
+                ZStack(alignment: .top) {
+                    page(step)
+                        .id(step)
+                        .transition(pageTransition)
+                }
+                .frame(width: 600, height: 470, alignment: .top)
+                footer.padding(.top, 28)
             }
-            .frame(width: 560, height: 500, alignment: .top)
-            .clipped()
-            footer
-            Spacer(minLength: 40)
+            // The whole sheet arrives as a material: out of a slight blur and scale, never from nothing.
+            .scaleEffect(shown && !flow.leaving ? 1 : (flow.leaving ? 1.015 : 0.98))
+            .blur(radius: shown && !flow.leaving ? 0 : 10)
+            .opacity(shown && !flow.leaving ? 1 : 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .ignoresSafeArea()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("onboarding.root")
         .onAppear {
             model.refreshPermissions()
             model.refreshClaude()
             app.downloadModel()
+            withAnimation(Motion.enter.delay(0.08)) { shown = true }
         }
+        .onChange(of: flow.leaving) { if flow.leaving { withAnimation(Motion.exit) { shown = false } } }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            model.refreshPermissions()
-            model.refreshClaude()
+            withAnimation(Motion.settle) {
+                model.refreshPermissions()
+                model.refreshClaude()
+            }
         }
     }
 
-    /// Pages come in from the side they're going to and leave the way they came.
-    private var transition: AnyTransition {
-        reduceMotion ? .opacity : .asymmetric(
-            insertion: .move(edge: forward ? .trailing : .leading).combined(with: .opacity),
-            removal: .move(edge: forward ? .leading : .trailing).combined(with: .opacity))
+    /// Pages nudge the way you're going, through a light blur; the old one leaves faster than the new one arrives.
+    private var pageTransition: AnyTransition {
+        guard !Motion.reduced else { return .opacity.animation(.easeOut(duration: 0.2)) }
+        let shift: CGFloat = flow.forward ? 28 : -28
+        return .asymmetric(
+            insertion: .modifier(active: PageState(x: shift, blur: 6, opacity: 0), identity: PageState(x: 0, blur: 0, opacity: 1))
+                .animation(Motion.enter),
+            removal: .modifier(active: PageState(x: -shift * 0.6, blur: 6, opacity: 0), identity: PageState(x: 0, blur: 0, opacity: 1))
+                .animation(Motion.exit))
     }
 
     private func go(_ next: Step) {
         flow.forward = next.rawValue > step.rawValue
-        withAnimation(settle) { flow.step = next }
+        withAnimation(Motion.enter) { flow.step = next }
     }
 
     // MARK: Pages
@@ -80,196 +111,499 @@ struct OnboardingView: View {
     }
 
     private var welcome: some View {
-        VStack(spacing: 14) {
-            OatMark(size: 108).padding(.bottom, 10)
-            Text("BettrOats").font(.system(size: 40, weight: .bold)).tracking(-0.6).accessibilityAddTraits(.isHeader)
-            Text("Your calls, transcribed on this Mac.").font(.title3).foregroundStyle(.secondary)
-            Text("Built on OpenOats").font(.callout).foregroundStyle(.tertiary)
-            Spacer().frame(height: 36)
-            Toggle(isOn: $flow.consent) {
-                Text("I'll tell people when I record them, as the law where I live requires.")
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .toggleStyle(.checkbox)
-            .frame(maxWidth: 400)
-            .accessibilityIdentifier("onboarding.consent")
+        VStack(spacing: 0) {
+            GrowingMark(size: 116).staggered(0)
+                .padding(.top, 24).padding(.bottom, 30)
+            Text("BettrOats").font(.system(size: 46, weight: .bold)).tracking(-1.1).accessibilityAddTraits(.isHeader)
+                .staggered(1)
+            Text("Your calls, transcribed on this Mac.").font(.title2).foregroundStyle(.secondary).padding(.top, 8)
+                .staggered(2)
+            Text("Built on OpenOats").font(.callout).foregroundStyle(.tertiary).padding(.top, 6)
+                .staggered(3)
+            ConsentCheck(isOn: $flow.consent)
+                .padding(.top, 54)
+                .staggered(4)
         }
         .frame(maxWidth: .infinity)
-        .padding(.top, 30)
     }
 
     private var permissions: some View {
         VStack(alignment: .leading, spacing: 0) {
-            header("Permissions", "Allow what you'll use. You can change these later in Settings.")
-            group {
-                row("Microphone", "mic.fill", "Records you.", allowed: model.mic == .authorized) {
+            header("Permissions", "Allow what you'll use. You can change these any time in Settings.")
+            Card {
+                PermissionRow(index: 0, title: "Microphone", symbol: "mic.fill", detail: "Records you.",
+                              allowed: model.mic == .authorized) {
                     if model.mic == .notDetermined { model.requestMic() } else { NSWorkspace.shared.open(SettingsModel.microphoneSettings) }
                 }
-                divider
-                row("System Audio", "speaker.wave.2.fill", model.systemAudio.flatMap { $0.isEmpty ? nil : $0 } ?? "Records the other side of the call.",
-                    allowed: model.systemAudio == "", action: model.requestSystemAudio)
-                divider
-                row("Accessibility", "accessibility", "Reads Teams' meeting title, mute button and who's in the call.",
-                    allowed: model.accessibility) {
+                RowDivider()
+                PermissionRow(index: 1, title: "System Audio", symbol: "speaker.wave.2.fill",
+                              detail: model.systemAudio.flatMap { $0.isEmpty ? nil : $0 } ?? "Records the other side of the call.",
+                              allowed: model.systemAudio == "", action: model.requestSystemAudio)
+                RowDivider()
+                PermissionRow(index: 2, title: "Accessibility", symbol: "accessibility",
+                              detail: "Reads the Teams meeting title, mute button and who's in the call.", allowed: model.accessibility) {
                     TeamsWindows.requestAccess()
                     NSWorkspace.shared.open(TeamsWindows.privacySettings)
                 }
-                divider
-                row("Screen Recording", "rectangle.dashed.badge.record", "Sees who's speaking in Teams. Nothing is saved.",
-                    allowed: model.screenRecording) {
+                RowDivider()
+                PermissionRow(index: 3, title: "Screen Recording", symbol: "rectangle.dashed.badge.record",
+                              detail: "Sees who's speaking in Teams. Nothing is saved.", allowed: model.screenRecording) {
                     TeamsRing.requestAccess()
                     NSWorkspace.shared.open(TeamsRing.privacySettings)
                 }
-                divider
-                row("Calendars", "calendar", "Optional. Names meetings after your calendar events.", allowed: model.calendarAllowed) {
+                RowDivider()
+                PermissionRow(index: 4, title: "Calendars", symbol: "calendar", detail: "Optional. Names meetings after your events.",
+                              allowed: model.calendarAllowed) {
                     if model.calendarDenied { NSWorkspace.shared.open(CalendarTitles.privacySettings) } else { model.setCalendarTitles(true) }
                 }
             }
+            .staggered(2)
         }
     }
 
     private var claude: some View {
         VStack(alignment: .leading, spacing: 0) {
             header("Claude", "Ask Claude about your meetings: summaries, decisions, who said what.")
-            group {
-                row("Claude app", "sparkle", ClaudeConnection.hasDesktop ? "Restart Claude after installing." : "The Claude app isn't installed.",
-                    allowed: model.inClaudeApp, button: "Install", action: model.toggleClaudeApp)
+            Card {
+                PermissionRow(index: 0, title: "Claude app", symbol: "sparkle",
+                              detail: ClaudeConnection.hasDesktop ? "Restart Claude after installing." : "The Claude app isn't installed.",
+                              allowed: model.inClaudeApp, button: "Install", busy: false, action: model.toggleClaudeApp)
                     .disabled(!ClaudeConnection.hasDesktop && !model.inClaudeApp)
-                divider
-                row("Claude Code", "terminal", ClaudeConnection.claudeCodeCLI() == nil ? "Claude Code isn't installed." : "For every Claude Code session.",
-                    allowed: model.inClaudeCode, button: "Install", action: model.toggleClaudeCode)
+                RowDivider()
+                PermissionRow(index: 1, title: "Claude Code", symbol: "terminal",
+                              detail: ClaudeConnection.claudeCodeCLI() == nil ? "Claude Code isn't installed." : "Available in every session.",
+                              allowed: model.inClaudeCode, button: "Install", busy: model.claudeBusy, action: model.toggleClaudeCode)
                     .disabled(model.claudeBusy || ClaudeConnection.claudeCodeCLI() == nil && !model.inClaudeCode)
             }
-            if let message = model.claudeMessage {
-                Text(message).font(.callout).foregroundStyle(.secondary).padding(.top, 12).padding(.horizontal, 4)
-            }
-            Text("Optional. Claude reads your meetings only when you ask it to.")
-                .font(.callout).foregroundStyle(.secondary).padding(.top, 16).padding(.horizontal, 4)
+            .staggered(2)
+            Label("Optional. Claude reads your meetings only when you ask it to.", systemImage: "lock.fill")
+                .font(.callout).foregroundStyle(.secondary).padding(.top, 16).padding(.horizontal, 6)
+                .staggered(3)
         }
     }
 
     private var vocabulary: some View {
         VStack(alignment: .leading, spacing: 0) {
-            header("Vocabulary", "Names and terms your calls use, one per line. Optional.")
-            TextEditor(text: $model.vocabulary)
-                .font(.body)
-                .scrollContentBackground(.hidden)
-                .padding(10)
-                .frame(height: 230)
-                .background(.background.opacity(0.55), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(alignment: .topLeading) {
-                    if model.vocabulary.isEmpty {
-                        Text("Priya Raman\nKubernetes\nKeycloak: key cloak")
-                            .foregroundStyle(.tertiary).padding(.horizontal, 15).padding(.vertical, 10).allowsHitTesting(false)
-                    }
-                }
-            Text("Spelled exactly as written in live and saved transcripts. Add what it's misheard as after a colon.")
-                .font(.callout).foregroundStyle(.secondary).padding(.top, 12).padding(.horizontal, 4)
+            header("Vocabulary", "Names and terms from your calls, one per line. Optional.")
+            VocabularyEditor(text: $model.vocabulary).staggered(2)
+            HStack(alignment: .firstTextBaseline) {
+                Text("Add how it's misheard after a colon:  ").foregroundStyle(.secondary)
+                    + Text("Keycloak: key cloak").font(.callout.monospaced()).foregroundStyle(.primary)
+                Spacer()
+                let count = Vocabulary(model.vocabulary.components(separatedBy: "\n")).terms.count
+                Text("\(count) \(count == 1 ? "term" : "terms")")
+                    .monospacedDigit().foregroundStyle(.secondary)
+                    .contentTransition(.numericText(value: Double(count)))
+                    .animation(Motion.settle, value: count)
+            }
+            .font(.callout).padding(.top, 12).padding(.horizontal, 6)
+            .staggered(3)
         }
     }
 
     private var done: some View {
-        VStack(spacing: 14) {
-            Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 64)).foregroundStyle(OatMark.sageBottom)
-                .padding(.bottom, 8)
-            Text("You're set").font(.system(size: 32, weight: .bold)).tracking(-0.4)
-            Text("BettrOats lives in the menu bar. It asks to record when a call starts.")
-                .font(.title3).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 440)
-            group {
-                LabeledContent {
-                    Button("Change\u{2026}", action: model.chooseNotesFolder)
-                } label: {
-                    Label {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Meetings are saved to")
-                            Text(model.settings.notesFolder.path(percentEncoded: false)).font(.callout).foregroundStyle(.secondary)
-                                .lineLimit(1).truncationMode(.middle)
-                        }
-                    } icon: { Image(systemName: "folder.fill").foregroundStyle(OatMark.sageBottom) }
-                }
-                .padding(.horizontal, 16).padding(.vertical, 12)
+        VStack(spacing: 0) {
+            DrawnCheck().frame(width: 76, height: 76).padding(.top, 20).padding(.bottom, 22)
+            Text("You're set").font(.system(size: 38, weight: .bold)).tracking(-0.8).staggered(1)
+            Text("BettrOats lives in the menu bar and asks to record when a call starts.")
+                .font(.title3).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 440).padding(.top, 8)
+                .staggered(2)
+            HStack(spacing: 8) {
+                SummaryChip(symbol: "mic.fill", text: "Microphone", on: model.mic == .authorized)
+                SummaryChip(symbol: "accessibility", text: "Teams", on: model.accessibility)
+                SummaryChip(symbol: "sparkle", text: "Claude", on: model.inClaudeApp || model.inClaudeCode)
+                let terms = Vocabulary(model.vocabulary.components(separatedBy: "\n")).terms.count
+                SummaryChip(symbol: "character.book.closed.fill", text: terms == 0 ? "Vocabulary" : "\(terms) terms", on: terms > 0)
             }
-            .padding(.top, 20)
+            .padding(.top, 26)
+            .staggered(3)
+            Card {
+                HStack(spacing: 14) {
+                    IconTile(symbol: "folder.fill")
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Meetings are saved to").font(.body.weight(.semibold))
+                        Text(model.settings.notesFolder.path(percentEncoded: false)).font(.callout).foregroundStyle(.secondary)
+                            .lineLimit(1).truncationMode(.middle)
+                    }
+                    Spacer(minLength: 12)
+                    Button("Change\u{2026}", action: model.chooseNotesFolder).buttonStyle(PillStyle(prominent: false))
+                }
+                .padding(.horizontal, 14).padding(.vertical, 12)
+            }
+            .frame(maxWidth: 520)
+            .padding(.top, 24)
+            .staggered(4)
             if let status = app.modelDownload {
                 Label(status, systemImage: status.hasSuffix("ready.") ? "checkmark.circle" : "arrow.down.circle")
-                    .font(.callout).foregroundStyle(.secondary)
+                    .font(.callout).foregroundStyle(.secondary).padding(.top, 14)
+                    .contentTransition(.opacity)
+                    .staggered(5)
             }
         }
         .frame(maxWidth: .infinity)
-        .padding(.top, 50)
     }
 
-    // MARK: Pieces
+    // MARK: Footer
 
+    /// Back, progress and the primary button, laid out so nothing shifts when Back appears.
     private var footer: some View {
-        HStack {
-            if step != .welcome {
-                Button("Back") { go(Step(rawValue: step.rawValue - 1)!) }.controlSize(.large)
-            }
-            Spacer()
-            HStack(spacing: 7) {
+        ZStack {
+            HStack(spacing: 8) {
                 ForEach(Step.allCases, id: \.self) { s in
-                    Capsule().fill(s == step ? Color.primary : Color.primary.opacity(0.22))
-                        .frame(width: s == step ? 18 : 7, height: 7)
+                    ZStack {
+                        Circle().fill(Color.primary.opacity(0.18)).frame(width: 7, height: 7)
+                        if s == step {
+                            Capsule().fill(OatMark.sageBottom).frame(width: 22, height: 7)
+                                .matchedGeometryEffect(id: "active", in: dots)
+                        }
+                    }
+                    .frame(width: s == step ? 22 : 7, height: 7)
                 }
             }
-            .animation(settle, value: step)
-            .accessibilityHidden(true)
-            Spacer()
-            if step == .done {
-                Button("Done", action: finish)
-                    .keyboardShortcut(.defaultAction).controlSize(.large).buttonStyle(.borderedProminent).tint(OatMark.sageBottom)
-            } else {
-                Button(step == .claude || step == .vocabulary ? "Next" : "Continue") { go(Step(rawValue: step.rawValue + 1)!) }
-                    .keyboardShortcut(.defaultAction).controlSize(.large).buttonStyle(.borderedProminent).tint(OatMark.sageBottom)
-                    .disabled(step == .welcome && !flow.consent)
+            .animation(Motion.settle, value: step)
+            .accessibilityElement()
+            .accessibilityLabel("Step \(step.rawValue + 1) of \(Step.allCases.count)")
+            HStack {
+                Button("Back") { go(Step(rawValue: step.rawValue - 1)!) }
+                    .buttonStyle(PillStyle(prominent: false))
+                    .keyboardShortcut(.cancelAction)
+                    .opacity(step == .welcome ? 0 : 1)
+                    .disabled(step == .welcome)
+                    .animation(Motion.settle, value: step == .welcome)
+                Spacer()
+                Group {
+                    if step == .done {
+                        Button("Done", action: finish)
+                    } else {
+                        Button(step == .claude || step == .vocabulary ? "Next" : "Continue") { go(Step(rawValue: step.rawValue + 1)!) }
+                            .disabled(step == .welcome && !flow.consent)
+                    }
+                }
+                .buttonStyle(PillStyle(prominent: true))
+                .keyboardShortcut(.defaultAction)
             }
         }
-        .frame(width: 560)
-        .padding(.top, 24)
+        .frame(width: 600)
     }
 
     private func header(_ title: String, _ subtitle: String) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title).font(.system(size: 32, weight: .bold)).tracking(-0.4).accessibilityAddTraits(.isHeader)
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.system(size: 36, weight: .bold)).tracking(-0.8).accessibilityAddTraits(.isHeader)
+                .staggered(0)
             Text(subtitle).font(.title3).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                .staggered(1)
         }
-        .padding(.horizontal, 4)
-        .padding(.bottom, 22)
+        .padding(.horizontal, 6)
+        .padding(.top, 18)
+        .padding(.bottom, 24)
+    }
+}
+
+// MARK: - Pieces
+
+/// The page transition's states: a short nudge, a light blur and a fade.
+private struct PageState: ViewModifier {
+    var x: CGFloat
+    var blur: CGFloat
+    var opacity: Double
+
+    func body(content: Content) -> some View {
+        content.offset(x: x).blur(radius: blur).opacity(opacity)
+    }
+}
+
+/// Arrives a beat after the item before it: up 8 pt out of a light blur. Non-uniform delays read as one motion
+/// rather than a metronome; it never holds up a click.
+private struct Staggered: ViewModifier {
+    let index: Int
+    @State private var shown = false
+    private static let delays: [Double] = [0.04, 0.09, 0.13, 0.16, 0.19, 0.22]
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(shown ? 1 : 0)
+            .offset(y: shown || Motion.reduced ? 0 : 8)
+            .blur(radius: shown || Motion.reduced ? 0 : 3)
+            .onAppear {
+                withAnimation(Motion.enter.delay(Self.delays[min(index, Self.delays.count - 1)])) { shown = true }
+            }
+    }
+}
+
+private extension View {
+    func staggered(_ index: Int) -> some View { modifier(Staggered(index: index)) }
+}
+
+/// Buttons that answer a press at once: scale to 0.97 on press, back on release.
+struct PillStyle: ButtonStyle {
+    var prominent: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        PillBody(configuration: configuration, prominent: prominent)
     }
 
-    /// A rounded group on a solid-enough layer, so text stays legible over the blur.
-    private func group<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        VStack(spacing: 0, content: content)
-            .background(.background.opacity(0.55), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    private struct PillBody: View {
+        let configuration: Configuration
+        let prominent: Bool
+        @Environment(\.isEnabled) private var enabled
+        @State private var hover = false
+
+        var body: some View {
+            configuration.label
+                .font(.body.weight(.semibold))
+                .foregroundStyle(prominent ? Color.white : Color.primary)
+                .padding(.horizontal, prominent ? 22 : 16).frame(height: 36)
+                .background {
+                    Capsule().fill(prominent ? AnyShapeStyle(OatMark.sageBottom.gradient) : AnyShapeStyle(.background.opacity(hover ? 0.85 : 0.6)))
+                        .overlay(Capsule().strokeBorder(.white.opacity(prominent ? 0.18 : 0.5), lineWidth: 1))
+                        .brightness(prominent && hover ? 0.04 : 0)
+                }
+                .shadow(color: .black.opacity(prominent && enabled ? 0.16 : 0), radius: 8, y: 3)
+                .scaleEffect(configuration.isPressed ? 0.97 : 1)
+                .opacity(enabled ? 1 : 0.4)
+                .animation(Motion.press, value: configuration.isPressed)
+                .animation(.easeOut(duration: 0.15), value: hover)
+                .animation(Motion.settle, value: enabled)
+                .onHover { hover = $0 }
+                .contentShape(Capsule())
+        }
     }
+}
 
-    private var divider: some View { Divider().padding(.leading, 52) }
+/// A rounded group on a solid-enough layer, so text stays legible over the blur.
+private struct Card<Content: View>: View {
+    @ViewBuilder var content: Content
 
-    private func row(_ title: String, _ symbol: String, _ detail: String, allowed: Bool, button: String = "Allow\u{2026}",
-                     action: @escaping () -> Void) -> some View {
+    var body: some View {
+        VStack(spacing: 0) { content }
+            .background(.background.opacity(0.62), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(.white.opacity(0.5), lineWidth: 1))
+            .shadow(color: .black.opacity(0.06), radius: 14, y: 6)
+    }
+}
+
+private struct RowDivider: View {
+    var body: some View { Divider().padding(.leading, 58) }
+}
+
+private struct IconTile: View {
+    let symbol: String
+    var granted = false
+
+    var body: some View {
+        Image(systemName: symbol).font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
+            .frame(width: 30, height: 30)
+            .background((granted ? Color.green : OatMark.sageBottom).gradient, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+}
+
+/// A permission (or install) with its state: a button until it's allowed, then a tick. The button blurs away as
+/// the tick arrives, so it reads as one thing changing, and the row warms for a moment to say "that worked".
+private struct PermissionRow: View {
+    let index: Int
+    let title: String, symbol: String, detail: String
+    let allowed: Bool
+    var button = "Allow\u{2026}"
+    var busy = false
+    let action: () -> Void
+    @State private var flash = false
+
+    var body: some View {
         HStack(spacing: 14) {
-            Image(systemName: symbol).font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
-                .frame(width: 28, height: 28)
-                .background(OatMark.sageBottom, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            IconTile(symbol: symbol, granted: allowed)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.body.weight(.semibold))
                 Text(detail).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 12)
-            if allowed {
-                Image(systemName: "checkmark.circle.fill").font(.title2).foregroundStyle(.green)
-                    .transition(.scale(scale: 0.5).combined(with: .opacity))
-                    .accessibilityLabel("Allowed")
-            } else {
-                Button(button, action: action)
+            ZStack(alignment: .trailing) {
+                if allowed {
+                    Image(systemName: "checkmark.circle.fill").font(.system(size: 22)).foregroundStyle(.green)
+                        .transition(.scale(scale: 0.85).combined(with: .opacity).combined(with: .modifier(
+                            active: BlurState(radius: 4), identity: BlurState(radius: 0))))
+                        .accessibilityLabel("Allowed")
+                } else if busy {
+                    ProgressView().controlSize(.small).transition(.opacity)
+                } else {
+                    Button(button, action: action).buttonStyle(PillStyle(prominent: false))
+                        .transition(.opacity.combined(with: .modifier(active: BlurState(radius: 4), identity: BlurState(radius: 0))))
+                }
             }
+            .frame(minWidth: 92, alignment: .trailing)
         }
-        .padding(.horizontal, 12).padding(.vertical, 11)
-        .animation(settle, value: allowed)
+        .padding(.horizontal, 14).padding(.vertical, 12)
+        .background(Color.green.opacity(flash ? 0.08 : 0))
+        .animation(Motion.settle, value: allowed)
+        .animation(Motion.settle, value: busy)
+        .onChange(of: allowed) {
+            guard allowed, !Motion.reduced else { return }
+            withAnimation(.easeOut(duration: 0.15)) { flash = true }
+            withAnimation(.easeOut(duration: 0.6).delay(0.25)) { flash = false }
+        }
+        .staggered(index + 2)
     }
 }
+
+private struct BlurState: ViewModifier {
+    let radius: CGFloat
+    func body(content: Content) -> some View { content.blur(radius: radius) }
+}
+
+/// The consent checkbox as a soft pill that fills with sage once ticked.
+private struct ConsentCheck: View {
+    @Binding var isOn: Bool
+
+    var body: some View {
+        Button { withAnimation(Motion.settle) { isOn.toggle() } } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(isOn ? Color.clear : Color.primary.opacity(0.35), lineWidth: 1.5)
+                        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(isOn ? OatMark.sageBottom : .clear))
+                    if isOn {
+                        Image(systemName: "checkmark").font(.system(size: 11, weight: .heavy)).foregroundStyle(.white)
+                            .transition(.scale(scale: 0.7).combined(with: .opacity))
+                    }
+                }
+                .frame(width: 20, height: 20)
+                .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 5 }
+                Text("I'll tell people when I record them, as the law where I live requires.")
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.horizontal, 18).padding(.vertical, 14)
+            .frame(maxWidth: 440)
+            .background(.background.opacity(isOn ? 0.7 : 0.45), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(isOn ? OatMark.sageBottom.opacity(0.6) : .white.opacity(0.5), lineWidth: 1))
+        }
+        .buttonStyle(PressStyle())
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(isOn ? [.isButton, .isSelected] : .isButton)
+        .accessibilityIdentifier("onboarding.consent")
+    }
+}
+
+/// Press feedback only, for custom-drawn controls.
+private struct PressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.985 : 1)
+            .animation(Motion.press, value: configuration.isPressed)
+            .contentShape(Rectangle())
+    }
+}
+
+/// The text box for the Vocabulary, with a sage focus ring.
+private struct VocabularyEditor: View {
+    @Binding var text: String
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        TextEditor(text: $text)
+            .font(.body)
+            .scrollContentBackground(.hidden)
+            .focused($focused)
+            .padding(12)
+            .frame(height: 220)
+            .background(.background.opacity(0.62), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(focused ? OatMark.sageBottom : .white.opacity(0.5), lineWidth: focused ? 2 : 1))
+            .overlay(alignment: .topLeading) {
+                if text.isEmpty {
+                    Text("Priya Raman\nKubernetes\nKeycloak: key cloak")
+                        .foregroundStyle(.tertiary).padding(.horizontal, 17).padding(.vertical, 12).allowsHitTesting(false)
+                }
+            }
+            .animation(.easeOut(duration: 0.15), value: focused)
+            .onAppear { focused = true }
+    }
+}
+
+/// The mark, whose three leaves grow from their stems one after another, the top one last.
+private struct GrowingMark: View {
+    let size: CGFloat
+    @State private var grown = false
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: size * 0.225, style: .continuous)
+            .fill(LinearGradient(colors: [OatMark.sageTop, OatMark.sageBottom], startPoint: .top, endPoint: .bottom))
+            .overlay(RoundedRectangle(cornerRadius: size * 0.225, style: .continuous).strokeBorder(.white.opacity(0.25), lineWidth: 1))
+            .overlay {
+                ZStack {
+                    ForEach([1, 2, 0], id: \.self) { i in
+                        let leaf = OatLeaves.leaves[i]
+                        OatLeaf(index: i).fill(.white)
+                            .scaleEffect(grown || Motion.reduced ? 1 : 0.35, anchor: UnitPoint(x: leaf.0, y: leaf.1))
+                            .opacity(grown ? 1 : 0)
+                            .animation(Motion.grow.delay(0.3 + (i == 0 ? 0.16 : i == 1 ? 0 : 0.06)), value: grown)
+                    }
+                }
+                .frame(width: size * 0.586, height: size * 0.586).offset(y: -size * 0.01)
+            }
+            .shadow(color: OatMark.sageBottom.opacity(0.35), radius: size * 0.12, y: size * 0.06)
+            .frame(width: size, height: size)
+            .onAppear { grown = true }
+            .accessibilityHidden(true)
+    }
+}
+
+/// One leaf of `OatLeaves`.
+private struct OatLeaf: Shape {
+    let index: Int
+    func path(in rect: CGRect) -> Path {
+        Path(OatLeaves.cgPath(in: rect, only: index))
+    }
+}
+
+/// A tick that draws itself on, in a sage ring.
+private struct DrawnCheck: View {
+    @State private var drawn = false
+
+    var body: some View {
+        ZStack {
+            Circle().fill(OatMark.sageBottom.gradient)
+                .scaleEffect(drawn || Motion.reduced ? 1 : 0.85)
+                .opacity(drawn ? 1 : 0)
+                .shadow(color: OatMark.sageBottom.opacity(0.4), radius: 16, y: 8)
+            CheckShape()
+                .trim(from: 0, to: drawn ? 1 : 0)
+                .stroke(.white, style: StrokeStyle(lineWidth: 6, lineCap: .round, lineJoin: .round))
+                .padding(22)
+        }
+        .onAppear {
+            withAnimation(Motion.enter.delay(0.05)) { drawn = true }
+        }
+        .animation(Motion.reduced ? .easeOut(duration: 0.2) : .timingCurve(0.65, 0, 0.35, 1, duration: 0.45).delay(0.2), value: drawn)
+        .accessibilityHidden(true)
+    }
+}
+
+private struct CheckShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: rect.minX + rect.width * 0.08, y: rect.minY + rect.height * 0.55))
+        p.addLine(to: CGPoint(x: rect.minX + rect.width * 0.38, y: rect.minY + rect.height * 0.82))
+        p.addLine(to: CGPoint(x: rect.minX + rect.width * 0.92, y: rect.minY + rect.height * 0.22))
+        return p
+    }
+}
+
+/// What's set up, at a glance on the last page.
+private struct SummaryChip: View {
+    let symbol: String, text: String, on: Bool
+
+    var body: some View {
+        Label(text, systemImage: on ? "checkmark" : symbol)
+            .font(.callout.weight(.medium))
+            .foregroundStyle(on ? OatMark.sageBottom : .secondary)
+            .padding(.horizontal, 12).frame(height: 30)
+            .background(.background.opacity(on ? 0.75 : 0.4), in: Capsule())
+            .overlay(Capsule().strokeBorder(on ? OatMark.sageBottom.opacity(0.4) : .white.opacity(0.4), lineWidth: 1))
+    }
+}
+
+// MARK: - Window
 
 /// Hosts onboarding in a borderless window over the whole screen, which blurs everything behind it.
 @MainActor
@@ -290,6 +624,7 @@ final class OnboardingPanel {
             return
         }
         guard let screen = NSScreen.main else { return }
+        flow.leaving = false
         let window = KeyWindow(contentRect: screen.frame, styleMask: [.borderless, .fullSizeContentView], backing: .buffered, defer: false)
         window.isOpaque = false
         window.backgroundColor = .clear
@@ -310,9 +645,10 @@ final class OnboardingPanel {
         self.window = window
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
-        // The blur materialises rather than snapping in.
+        // The blur fades in under the content, which then settles out of its own blur.
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0.1 : 0.35
+            context.duration = Motion.reduced ? 0.15 : 0.4
+            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.23, 1, 0.32, 1)
             window.animator().alphaValue = 1
         }
     }
@@ -320,7 +656,12 @@ final class OnboardingPanel {
     func finish() {
         AppModel.shared.onboarded = true
         guard let window else { return }
-        NSAnimationContext.runAnimationGroup({ $0.duration = 0.25; window.animator().alphaValue = 0 }) {
+        flow.leaving = true // content lifts away first
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = 0.28
+            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.23, 1, 0.32, 1)
+            window.animator().alphaValue = 0
+        }) {
             Task { @MainActor in
                 window.orderOut(nil)
                 self.window = nil

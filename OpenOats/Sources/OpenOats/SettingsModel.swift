@@ -55,6 +55,28 @@ final class SettingsModel: ObservableObject {
     /// The outcome of the last Install / Remove, shown under the buttons.
     @Published private(set) var claudeMessage: String?
 
+    /// After the app moved or was renamed: points Claude's entries at this copy's `oats`.
+    func followMovedApp() {
+        ClaudeConnection.followMovedApp(command: Self.oatsCommand)
+        if let old = ClaudeConnection.claudeCodeCommand(), old != Self.oatsCommand, old.hasSuffix("/Contents/MacOS/oats"),
+           let cli = ClaudeConnection.claudeCodeCLI() {
+            let add = ClaudeConnection.claudeCodeAddArguments(command: Self.oatsCommand)
+            Task.detached {
+                for arguments in [ClaudeConnection.claudeCodeRemoveArguments, add] {
+                    let process = Process()
+                    process.executableURL = cli
+                    process.arguments = arguments
+                    process.standardOutput = FileHandle.nullDevice
+                    process.standardError = FileHandle.nullDevice
+                    try? process.run()
+                    process.waitUntilExit()
+                }
+                await MainActor.run { SettingsModel.shared.refreshClaude() }
+            }
+        }
+        refreshClaude()
+    }
+
     func refreshClaude() {
         inClaudeApp = ClaudeConnection.isInDesktop(command: Self.oatsCommand)
         inClaudeCode = ClaudeConnection.isInClaudeCode(command: Self.oatsCommand)

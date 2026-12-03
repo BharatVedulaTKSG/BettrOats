@@ -109,6 +109,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         HotkeyMonitor.register(Hotkey.saved)
         SubtitleOverlay.shared.follow()
         Updater.shared.start()
+        if Snapshots.folder == nil { SettingsModel.shared.followMovedApp() }
+        Snapshots.runIfAsked()
     }
 
     @MainActor func applicationWillTerminate(_ notification: Notification) {

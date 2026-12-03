@@ -13,11 +13,12 @@ struct OatLeaves: Shape {
 
     func path(in rect: CGRect) -> Path { Path(Self.cgPath(in: rect)) }
 
-    static func cgPath(in rect: CGRect, flipped: Bool = false) -> CGPath {
+    /// All three leaves, or only leaf `only`.
+    static func cgPath(in rect: CGRect, flipped: Bool = false, only: Int? = nil) -> CGPath {
         let path = CGMutablePath()
         let side = min(rect.width, rect.height)
         let origin = CGPoint(x: rect.midX - side / 2, y: rect.midY - side / 2)
-        for (bx, by, tx, ty, w) in leaves {
+        for (i, (bx, by, tx, ty, w)) in leaves.enumerated() where only == nil || only == i {
             let dx = tx - bx, dy = ty - by, length = (dx * dx + dy * dy).squareRoot()
             let nx = -dy / length, ny = dx / length
             func p(_ t: Double, _ s: Double) -> CGPoint {

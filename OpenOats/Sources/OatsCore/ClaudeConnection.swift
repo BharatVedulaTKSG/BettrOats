@@ -19,9 +19,21 @@ public enum ClaudeConnection {
 
     /// OpenOats's entry runs `command` (so a moved or renamed app reads as not installed).
     public static func isInDesktop(command: String, config: URL = desktopConfigURL) -> Bool {
-        guard let entry = (try? readConfig(config))?["mcpServers"].flatMap({ ($0 as? [String: Any])?[serverName] }) as? [String: Any]
-        else { return false }
-        return entry["command"] as? String == command
+        desktopCommand(config: config) == command
+    }
+
+    /// What the Claude app runs for this server, if it has an entry.
+    public static func desktopCommand(config: URL = desktopConfigURL) -> String? {
+        let entry = (try? readConfig(config))?["mcpServers"].flatMap { ($0 as? [String: Any])?[serverName] } as? [String: Any]
+        return entry?["command"] as? String
+    }
+
+    /// An entry left pointing at an older copy of the app (moved, or renamed OpenOats → BettrOats) is pointed here.
+    /// True when it changed.
+    @discardableResult
+    public static func followMovedApp(command: String, config: URL = desktopConfigURL) -> Bool {
+        guard let old = desktopCommand(config: config), old != command, old.hasSuffix("/Contents/MacOS/oats") else { return false }
+        return (try? addToDesktop(command: command, config: config)) != nil
     }
 
     public static func addToDesktop(command: String, config: URL = desktopConfigURL) throws {
@@ -72,10 +84,14 @@ public enum ClaudeConnection {
 
     /// Claude Code's user-scope servers live in `~/.claude.json` → `mcpServers`.
     public static func isInClaudeCode(command: String, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> Bool {
+        claudeCodeCommand(home: home) == command
+    }
+
+    public static func claudeCodeCommand(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> String? {
         guard let data = try? Data(contentsOf: home.appendingPathComponent(".claude.json")),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let entry = (json["mcpServers"] as? [String: Any])?[serverName] as? [String: Any] else { return false }
-        return entry["command"] as? String == command
+              let entry = (json["mcpServers"] as? [String: Any])?[serverName] as? [String: Any] else { return nil }
+        return entry["command"] as? String
     }
 
     public static func claudeCodeAddArguments(command: String) -> [String] {
