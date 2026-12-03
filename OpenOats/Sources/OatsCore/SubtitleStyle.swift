@@ -12,12 +12,12 @@ public struct SubtitleStyle: Codable, Sendable, Equatable {
 
     /// A font family name; nil = SF Pro (the system font).
     public var fontFamily: String?
-    public var fontSize: Double = 26
-    public var weight: Weight = .semibold
+    public var fontSize: Double = 18
+    public var weight: Weight = .regular
     public var textColor = "#FFFFFF"
     public var backgroundColor = "#000000"
     /// 0 = no background, just text with a shadow.
-    public var backgroundOpacity = 0.55
+    public var backgroundOpacity = 0.0
     public var position: Position = .bottom
     /// Lines on screen: the newest and the ones before it, which fade and blur as they move up.
     public var lines = 3
@@ -25,7 +25,7 @@ public struct SubtitleStyle: Codable, Sendable, Equatable {
     /// "You" / "Them" before each line.
     public var showSpeaker = true
     /// Share of the screen's width the subtitles may use.
-    public var width = 0.62
+    public var width = 0.70
     /// Seconds of silence after which the subtitles fade away.
     public var hideAfter = 8.0
 
