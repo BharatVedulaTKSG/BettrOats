@@ -48,9 +48,8 @@ struct OnboardingView: View {
 
     var body: some View {
         ZStack {
-            // A breath of sage over the blur, so the backdrop reads as BettrOats rather than grey.
-            RadialGradient(colors: [OatMark.sageTop.opacity(0.28), .clear], center: .topLeading, startRadius: 0, endRadius: 900)
-            RadialGradient(colors: [OatMark.sageBottom.opacity(0.22), .clear], center: .bottomTrailing, startRadius: 0, endRadius: 900)
+            // Soft green light drifting behind a colourless blur, like Apple Music's backdrop.
+            DriftingBlobs().opacity(shown && !flow.leaving ? 1 : 0)
             VStack(spacing: 0) {
                 ZStack(alignment: .top) {
                     page(step)
@@ -112,10 +111,10 @@ struct OnboardingView: View {
         return (screen.frame.maxY - screen.visibleFrame.maxY, screen.visibleFrame.minY - screen.frame.minY)
     }
 
-    /// Your subtitle look, with a background so it reads over the light blur (it often has none over real windows).
+    /// Your subtitle look, on no background: just the text and its shadow, as over a real screen.
     private var demoStyle: SubtitleStyle {
         var style = model.settings.subtitleStyle
-        style.backgroundOpacity = max(style.backgroundOpacity, 0.5)
+        style.backgroundOpacity = 0
         style.position = .bottom
         style.lines = max(2, min(style.lines, 3))
         return style
@@ -160,12 +159,10 @@ struct OnboardingView: View {
                 .padding(.top, 24).padding(.bottom, 30)
             Text("BettrOats").font(.system(size: 46, weight: .bold)).tracking(-1.1).accessibilityAddTraits(.isHeader)
                 .staggered(1)
-            Text("Your calls, transcribed on this Mac.").font(.title2).foregroundStyle(.secondary).padding(.top, 8)
-                .staggered(2)
             Text("Built on OpenOats").font(.callout).foregroundStyle(.tertiary).padding(.top, 6)
-                .staggered(3)
+                .staggered(2)
             ConsentCheck(isOn: $flow.consent)
-                .padding(.top, 54)
+                .padding(.top, 48)
                 .staggered(4)
         }
         .frame(maxWidth: .infinity)
@@ -173,30 +170,30 @@ struct OnboardingView: View {
 
     private var permissions: some View {
         VStack(alignment: .leading, spacing: 0) {
-            header("Permissions", "Allow what you'll use. You can change these any time in Settings.")
+            header("Permissions")
             Card {
-                PermissionRow(index: 0, title: "Microphone", symbol: "mic.fill", detail: "Records you.",
+                PermissionRow(index: 0, title: "Microphone", symbol: "mic.fill", detail: nil,
                               allowed: model.mic == .authorized) {
                     if model.mic == .notDetermined { model.requestMic() } else { NSWorkspace.shared.open(SettingsModel.microphoneSettings) }
                 }
                 RowDivider()
                 PermissionRow(index: 1, title: "System Audio", symbol: "speaker.wave.2.fill",
-                              detail: model.systemAudio.flatMap { $0.isEmpty ? nil : $0 } ?? "Records the other side of the call.",
+                              detail: model.systemAudio.flatMap { $0.isEmpty ? nil : $0 },
                               allowed: model.systemAudio == "", action: model.requestSystemAudio)
                 RowDivider()
                 PermissionRow(index: 2, title: "Accessibility", symbol: "accessibility",
-                              detail: "Reads the Teams meeting title, mute button and who's in the call.", allowed: model.accessibility) {
+                              detail: nil, allowed: model.accessibility) {
                     TeamsWindows.requestAccess()
                     NSWorkspace.shared.open(TeamsWindows.privacySettings)
                 }
                 RowDivider()
                 PermissionRow(index: 3, title: "Screen Recording", symbol: "rectangle.dashed.badge.record",
-                              detail: "Sees who's speaking in Teams. Nothing is saved.", allowed: model.screenRecording) {
+                              detail: nil, allowed: model.screenRecording) {
                     TeamsRing.requestAccess()
                     NSWorkspace.shared.open(TeamsRing.privacySettings)
                 }
                 RowDivider()
-                PermissionRow(index: 4, title: "Calendars", symbol: "calendar", detail: "Optional. Names meetings after your events.",
+                PermissionRow(index: 4, title: "Calendars", symbol: "calendar", detail: "Optional",
                               allowed: model.calendarAllowed) {
                     if model.calendarDenied { NSWorkspace.shared.open(CalendarTitles.privacySettings) } else { model.setCalendarTitles(true) }
                 }
@@ -207,32 +204,28 @@ struct OnboardingView: View {
 
     private var claude: some View {
         VStack(alignment: .leading, spacing: 0) {
-            header("Claude", "Ask Claude about your meetings: summaries, decisions, who said what.")
+            header("Claude")
             Card {
                 PermissionRow(index: 0, title: "Claude app", symbol: "sparkle",
-                              detail: ClaudeConnection.hasDesktop ? "Restart Claude after installing." : "The Claude app isn't installed.",
+                              detail: ClaudeConnection.hasDesktop ? nil : "Not installed",
                               allowed: model.inClaudeApp, button: "Install", busy: false, action: model.toggleClaudeApp)
                     .disabled(!ClaudeConnection.hasDesktop && !model.inClaudeApp)
                 RowDivider()
                 PermissionRow(index: 1, title: "Claude Code", symbol: "terminal",
-                              detail: ClaudeConnection.claudeCodeCLI() == nil ? "Claude Code isn't installed." : "Available in every session.",
+                              detail: ClaudeConnection.claudeCodeCLI() == nil ? "Not installed" : nil,
                               allowed: model.inClaudeCode, button: "Install", busy: model.claudeBusy, action: model.toggleClaudeCode)
                     .disabled(model.claudeBusy || ClaudeConnection.claudeCodeCLI() == nil && !model.inClaudeCode)
             }
             .staggered(2)
-            Label("Optional. Claude reads your meetings only when you ask it to.", systemImage: "lock.fill")
-                .font(.callout).foregroundStyle(.secondary).padding(.top, 16).padding(.horizontal, 6)
-                .staggered(3)
         }
     }
 
     private var vocabulary: some View {
         VStack(alignment: .leading, spacing: 0) {
-            header("Vocabulary", "Names and terms from your calls, one per line. Optional.")
+            header("Vocabulary")
             VocabularyEditor(text: $model.vocabulary).staggered(2)
             HStack(alignment: .firstTextBaseline) {
-                Text("Add how it's misheard after a colon:  ").foregroundStyle(.secondary)
-                    + Text("Keycloak: key cloak").font(.callout.monospaced()).foregroundStyle(.primary)
+                Text("Optional").foregroundStyle(.secondary)
                 Spacer()
                 let count = Vocabulary(model.vocabulary.components(separatedBy: "\n")).terms.count
                 Text("\(count) \(count == 1 ? "term" : "terms")")
@@ -249,9 +242,6 @@ struct OnboardingView: View {
         VStack(spacing: 0) {
             DrawnCheck().frame(width: 76, height: 76).padding(.top, 20).padding(.bottom, 22)
             Text("You're set").font(.system(size: 38, weight: .bold)).tracking(-0.8).staggered(1)
-            Text("BettrOats lives in the menu bar and asks to record when a call starts.")
-                .font(.title3).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 440).padding(.top, 8)
-                .staggered(2)
             HStack(spacing: 8) {
                 SummaryChip(symbol: "mic.fill", text: "Microphone", on: model.mic == .authorized)
                 SummaryChip(symbol: "accessibility", text: "Teams", on: model.accessibility)
@@ -265,7 +255,7 @@ struct OnboardingView: View {
                 HStack(spacing: 14) {
                     IconTile(symbol: "folder.fill")
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Meetings are saved to").font(.body.weight(.semibold))
+                        Text("Saved to").font(.body.weight(.semibold))
                         Text(model.settings.notesFolder.path(percentEncoded: false)).font(.callout).foregroundStyle(.secondary)
                             .lineLimit(1).truncationMode(.middle)
                     }
@@ -330,12 +320,10 @@ struct OnboardingView: View {
         .frame(width: 600)
     }
 
-    private func header(_ title: String, _ subtitle: String) -> some View {
+    private func header(_ title: String) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title).font(.system(size: 36, weight: .bold)).tracking(-0.8).accessibilityAddTraits(.isHeader)
                 .staggered(0)
-            Text(subtitle).font(.title3).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                .staggered(1)
         }
         .padding(.horizontal, 6)
         .padding(.top, 18)
@@ -445,7 +433,8 @@ private struct IconTile: View {
 /// the tick arrives, so it reads as one thing changing, and the row warms for a moment to say "that worked".
 private struct PermissionRow: View {
     let index: Int
-    let title: String, symbol: String, detail: String
+    let title: String, symbol: String
+    let detail: String?
     let allowed: Bool
     var button = "Allow\u{2026}"
     var busy = false
@@ -457,7 +446,7 @@ private struct PermissionRow: View {
             IconTile(symbol: symbol, granted: allowed)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.body.weight(.semibold))
-                Text(detail).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                if let detail { Text(detail).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
             }
             Spacer(minLength: 12)
             ZStack(alignment: .trailing) {
@@ -511,7 +500,7 @@ private struct ConsentCheck: View {
                 }
                 .frame(width: 20, height: 20)
                 .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 5 }
-                Text("I'll tell people when I record them, as the law where I live requires.")
+                Text("I'll tell people when I record them.")
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -711,5 +700,47 @@ final class OnboardingPanel {
                 self.window = nil
             }
         }
+    }
+}
+
+/// Soft green light drifting slowly behind the blur, like Apple Music's backdrop: a few large radial glows on long,
+/// unrelated periods (half a minute or so), so the movement never reads as a loop. Still with Reduce Motion.
+private struct DriftingBlobs: View {
+    private struct Blob {
+        let color: Color, size: CGFloat
+        let x: (Double) -> Double, y: (Double) -> Double
+    }
+
+    private static let blobs: [Blob] = [
+        Blob(color: Color(red: 0.62, green: 0.76, blue: 0.56), size: 0.62,
+             x: { 0.22 + 0.13 * sin($0 / 4.7) }, y: { 0.28 + 0.12 * cos($0 / 5.9) }),
+        Blob(color: Color(red: 0.40, green: 0.56, blue: 0.42), size: 0.56,
+             x: { 0.78 + 0.11 * cos($0 / 5.3 + 1) }, y: { 0.72 + 0.13 * sin($0 / 4.1) }),
+        Blob(color: Color(red: 0.72, green: 0.84, blue: 0.62), size: 0.46,
+             x: { 0.62 + 0.16 * sin($0 / 6.1 + 2) }, y: { 0.22 + 0.10 * sin($0 / 4.9 + 1) }),
+        Blob(color: Color(red: 0.30, green: 0.46, blue: 0.36), size: 0.42,
+             x: { 0.30 + 0.12 * cos($0 / 5.7 + 3) }, y: { 0.80 + 0.09 * cos($0 / 6.7) }),
+    ]
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: Motion.reduced)) { context in
+            let t = Motion.reduced ? 0 : context.date.timeIntervalSinceReferenceDate
+            GeometryReader { geo in
+                let side = max(geo.size.width, geo.size.height)
+                ZStack {
+                    ForEach(Self.blobs.indices, id: \.self) { i in
+                        let blob = Self.blobs[i]
+                        let size = side * blob.size * (1 + 0.06 * sin(t / (3.7 + Double(i))))
+                        Circle()
+                            .fill(RadialGradient(colors: [blob.color.opacity(0.5), blob.color.opacity(0)], center: .center,
+                                                 startRadius: 0, endRadius: size / 2))
+                            .frame(width: size, height: size)
+                            .position(x: geo.size.width * blob.x(t), y: geo.size.height * blob.y(t))
+                    }
+                }
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
