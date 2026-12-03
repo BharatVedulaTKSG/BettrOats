@@ -30,7 +30,31 @@ func liveCommand(_ id: String, language: String, choice: String?, fromEnd: Bool 
     /// Mic finals wait until the System track is transcribed a little past them, so their Them line exists to compare.
     var waiting: [LiveLine] = []
     var micPartialShown = false
+    // Live speaker names and the Meeting's own Vocabulary come from the Teams log the app writes beside the tracks.
+    let base = live.vocabulary
+    let s = settings.load()
+    var signals: [TeamsSnapshot] = []
+    var lastSignalsRead = Date.distantPast, lastVocabulary = Date.distantPast
+    func refresh() {
+        if Date().timeIntervalSince(lastSignalsRead) >= 2 {
+            lastSignalsRead = Date()
+            if s.teamsSpeakerNames { signals = folder.readTeamsSignals() }
+        }
+        if s.autoVocabulary, Date().timeIntervalSince(lastVocabulary) >= 10 {
+            lastVocabulary = Date()
+            live.vocabulary = base.adding(AutoVocabulary.terms(for: folder, voices: VoiceBook.load()))
+        }
+    }
+    /// The person on the other side, when the Teams log makes it clear: alone unmuted, or the speaking ring.
+    func named(_ line: LiveLine) -> LiveLine {
+        guard line.track == .system, !line.text.isEmpty, !signals.isEmpty else { return line }
+        let span = SpeakerSeparation(spans: [.init(speaker: "L", start: line.start, end: max(line.end, line.start + 0.5))])
+        var out = line
+        out.name = SpeakerNaming.guess(span, signals: signals, voices: VoiceBook())["L"]?.name
+        return out
+    }
     func write(_ line: LiveLine) {
+        let line = named(line)
         let data = line.encodedLine()
         FileHandle.standardOutput.write(data)
         if line.kind == .final { try? finals.write(contentsOf: data) }
@@ -81,6 +105,7 @@ func liveCommand(_ id: String, language: String, choice: String?, fromEnd: Bool 
     var lastStatusCheck = Date.distantPast
     var recording = true
     while true {
+        refresh()
         if Date().timeIntervalSince(lastStatusCheck) >= 1 {
             lastStatusCheck = Date()
             recording = (try? folder.readStatus().state) == .recording

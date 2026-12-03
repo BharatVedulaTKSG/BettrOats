@@ -7,6 +7,8 @@ public struct Settings: Codable, Sendable, Equatable {
     /// BCP 47 code; nil = the system language.
     public var language: String?
     public var vocabulary: [String] = []
+    /// Add each Meeting's own names to the Vocabulary while transcribing it (`AutoVocabulary`).
+    public var autoVocabulary = true
     public var transcription = TranscriptionConfig(type: .onDevice)
     public var notes = NotesConfig(type: .none)
     /// nil = `NotesWriter.defaultPrompt` (Reset sets it back to nil).
@@ -45,6 +47,7 @@ public struct Settings: Codable, Sendable, Equatable {
         notesFolder = try c.decodeIfPresent(URL.self, forKey: .notesFolder) ?? d.notesFolder
         language = try c.decodeIfPresent(String.self, forKey: .language)
         vocabulary = try c.decodeIfPresent([String].self, forKey: .vocabulary) ?? []
+        autoVocabulary = try c.decodeIfPresent(Bool.self, forKey: .autoVocabulary) ?? true
         transcription = try c.decodeIfPresent(TranscriptionConfig.self, forKey: .transcription) ?? d.transcription
         notes = try c.decodeIfPresent(NotesConfig.self, forKey: .notes) ?? d.notes
         notesPrompt = try c.decodeIfPresent(String.self, forKey: .notesPrompt)
@@ -160,6 +163,7 @@ public struct SettingsStore: @unchecked Sendable {
             separator: s.separateSpeakers ? makers.separator?() : nil, voiceBookURL: VoiceBook.defaultURL
         )
         options.vocabulary = Vocabulary(s.vocabulary)
+        options.autoVocabulary = s.autoVocabulary
         return options
     }
 

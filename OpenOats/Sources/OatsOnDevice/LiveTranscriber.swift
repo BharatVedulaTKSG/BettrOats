@@ -31,7 +31,8 @@ public final class LiveTranscriber: @unchecked Sendable {
 
     private let vad: VadManager
     private let asr: AsrManager
-    private let vocabulary: Vocabulary
+    /// Spelled as written in every line; `oats live` adds the Meeting's own names as they appear.
+    public var vocabulary: Vocabulary
     private let booster: VocabularyBooster?
     private var tracks: [Track: TrackState] = [.mic: TrackState(), .system: TrackState()]
 

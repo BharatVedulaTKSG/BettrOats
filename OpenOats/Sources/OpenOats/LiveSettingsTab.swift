@@ -31,11 +31,6 @@ struct LiveTab: View {
                         .listRowInsets(EdgeInsets())
                 }
                 Section {
-                    Picker("Background", selection: style.notchBackground) {
-                        Text("Black").tag(NotchBackground.black)
-                        Text("Glass").tag(NotchBackground.glass)
-                    }
-                    .pickerStyle(.segmented)
                     ColorPicker("Text colour", selection: color(\.textColor), supportsOpacity: false)
                     Toggle("Speaker names", isOn: style.showSpeaker)
                     Toggle("Blur the older line", isOn: style.blurOlderLines)
@@ -133,8 +128,13 @@ private struct NotchPreview: View {
         ZStack(alignment: .top) {
             LinearGradient(colors: [Color(red: 0.55, green: 0.66, blue: 0.62), Color(red: 0.84, green: 0.88, blue: 0.80)],
                            startPoint: .topLeading, endPoint: .bottomTrailing)
-            NotchView(session: .shared, settings: model, sample: SubtitlePreview.sample, notch: CGSize(width: 190, height: 32))
-                .scaleEffect(0.72, anchor: .top)
+            // The island lays out at full size; scaled down here, the outer frame keeps it from widening Settings.
+            let notch = CGSize(width: 190, height: 32)
+            let width = NotchView.openWidth(notch: notch), height = NotchView.openHeight(notch: notch, fontSize: 17)
+            NotchView(session: .shared, settings: model, sample: SubtitlePreview.sample, notch: notch)
+                .frame(width: width, height: height)
+                .scaleEffect(0.66, anchor: .top)
+                .frame(width: width * 0.66, height: height * 0.66, alignment: .top)
         }
         .frame(height: 140)
         .frame(maxWidth: .infinity)

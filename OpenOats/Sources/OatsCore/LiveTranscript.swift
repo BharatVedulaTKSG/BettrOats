@@ -11,16 +11,19 @@ public struct LiveLine: Codable, Sendable, Equatable {
     public var start: TimeInterval
     public var end: TimeInterval
     public var text: String
+    /// Who on the other side is speaking, when Teams makes it clear (live speaker names); nil otherwise.
+    public var name: String?
 
-    /// `You` for the Mic track, `Them` for the System track, as in the Transcript.
-    public var speaker: String { track == .mic ? "You" : "Them" }
+    /// `You` for the Mic track; for the System track the person's name when known, else `Them`.
+    public var speaker: String { track == .mic ? "You" : name ?? "Them" }
 
-    public init(kind: Kind, track: Track, start: TimeInterval, end: TimeInterval, text: String) {
+    public init(kind: Kind, track: Track, start: TimeInterval, end: TimeInterval, text: String, name: String? = nil) {
         self.kind = kind
         self.track = track
         self.start = start
         self.end = end
         self.text = text
+        self.name = name
     }
 
     public func encodedLine() -> Data {

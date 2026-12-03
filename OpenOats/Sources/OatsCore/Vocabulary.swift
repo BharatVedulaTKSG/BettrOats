@@ -20,6 +20,18 @@ public struct Vocabulary: Sendable, Equatable {
         }
     }
 
+    public init(terms: [Term]) { self.terms = terms }
+
+    /// This Vocabulary plus `more` terms it doesn't have yet (compared ignoring case and spaces).
+    public func adding(_ more: [String]) -> Vocabulary {
+        var known = Set(terms.map { Self.key($0.text) })
+        var out = terms
+        for text in more where !text.isEmpty && known.insert(Self.key(text)).inserted {
+            out.append(Term(text: text, aliases: []))
+        }
+        return Vocabulary(terms: out)
+    }
+
     public var isEmpty: Bool { terms.isEmpty }
 
     /// `text` with the terms spelled as written: a listed alias, the term in other case or split into words

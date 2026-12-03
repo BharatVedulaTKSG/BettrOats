@@ -35,7 +35,7 @@ public struct SubtitleStyle: Codable, Sendable, Equatable {
     /// Seconds of silence after which the subtitles fade away.
     public var hideAfter = 8.0
     /// Background of the notch island.
-    public var notchBackground: NotchBackground = .glass
+    public var notchBackground: NotchBackground = .black
 
     public init() {}
 

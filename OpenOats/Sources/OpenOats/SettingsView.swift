@@ -186,6 +186,13 @@ struct TranscriptionTab: View {
             if model.settings.transcription.type == .onDevice {
                 OnDeviceModelSection(model: model)
             }
+            Section {
+                TextEditor(text: $model.vocabulary).font(.body).frame(height: 80)
+                Toggle("Add names from each meeting", isOn: $model.settings.autoVocabulary)
+                    .help("People in the call, voices you've named, and unusual words in the meeting's title.")
+            } header: { Text("Vocabulary") } footer: {
+                Text("One per line. Add how it's misheard after a colon: Keycloak: key cloak").foregroundStyle(.secondary)
+            }
         }
         .formStyle(.grouped)
         .settles(on: model.settings.transcription.type == .onDevice)
@@ -208,11 +215,6 @@ struct NotesTab: View {
             )
             .accessibilityIdentifier("settings.notesBackend")
             if on {
-                Section {
-                    TextEditor(text: $model.vocabulary).font(.body).frame(height: 70)
-                } header: { Text("Vocabulary") } footer: {
-                    Text("Names and terms, one per line.").foregroundStyle(.secondary)
-                }
                 Section {
                     TextEditor(text: model.notesPrompt).font(.body.monospaced()).frame(minHeight: 160)
                     Button("Reset to Default") { model.settings.notesPrompt = nil }.disabled(model.settings.notesPrompt == nil)

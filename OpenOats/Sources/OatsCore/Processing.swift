@@ -51,8 +51,10 @@ public struct ProcessingOptions: Sendable {
     public var separator: (any SpeakerSeparator)?
     /// Remembered voices to recognise and learn from; nil = don't use or change them.
     public var voiceBookURL: URL?
-    /// Terms every transcript spells as written (Settings → Notes → Vocabulary).
+    /// Terms every transcript spells as written (Settings → Transcription → Vocabulary).
     public var vocabulary = Vocabulary([])
+    /// Also each Meeting's own names: its people, remembered voices, its title (`AutoVocabulary`).
+    public var autoVocabulary = false
 
     public init(transcription: any TranscriptionBackend, notes: (any NotesBackend)? = nil,
                 notesStep: @escaping NotesStep = Processing.defaultNotesStep, notesFolder: URL, keepAudio: Bool = true,
@@ -104,6 +106,9 @@ public enum Processing {
             if !status.completedSteps.contains(.transcribe) {
                 let durations = Track.allCases.flatMap(folder.trackFiles).map(TrackAudio.duration)
                 guard !durations.isEmpty else { throw ProcessingError.noTracks }
+                let vocabulary = options.autoVocabulary
+                    ? options.vocabulary.adding(AutoVocabulary.terms(for: folder, voices: options.voiceBookURL.map { VoiceBook.load($0) } ?? VoiceBook()))
+                    : options.vocabulary
                 do {
                     for track in Track.allCases where folder.readCheckpoint(track.rawValue, as: [TimedSegment].self) == nil {
                         guard var audio = folder.trackFiles(track).first else { continue }
@@ -116,7 +121,7 @@ public enum Processing {
                         defer { if let cleaned { try? FileManager.default.removeItem(at: cleaned.deletingLastPathComponent()) } }
                         let segments = try await transcribeTrack(folder, track, audio: audio, options: options, language: status.language).map {
                             var segment = $0
-                            segment.text = options.vocabulary.apply(segment.text)
+                            segment.text = vocabulary.apply(segment.text)
                             return segment
                         }
                         try folder.writeCheckpoint(track.rawValue, segments)

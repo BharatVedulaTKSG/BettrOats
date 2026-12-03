@@ -79,18 +79,8 @@ struct NotchView: View {
         .accessibilityLabel(shown.last.map { "\($0.line.speaker): \($0.line.text)" } ?? "")
     }
 
-    @ViewBuilder private func background(open: Bool) -> some View {
-        if style.notchBackground == .glass && open {
-            ZStack {
-                BehindWindowBlur()
-                // Solid where it meets the notch, melting into glass below.
-                LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.42),
-                                       .init(color: .black.opacity(0.35), location: 1)], startPoint: .top, endPoint: .bottom)
-            }
-        } else {
-            Color.black
-        }
-    }
+    /// Solid black, one with the notch. (A glass variant waits for a macOS 26 deployment target.)
+    private func background(open: Bool) -> some View { Color.black }
 
     private func line(_ line: LiveLine) -> some View {
         let speaker = style.showSpeaker
