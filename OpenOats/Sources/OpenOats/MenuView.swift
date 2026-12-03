@@ -433,21 +433,3 @@ struct ProcessingBar: View {
     }
 }
 
-/// The OpenOats mark, as in the app icon: two concentric white rings on a black tile.
-struct OatMark: View {
-    var size: CGFloat
-
-    var body: some View {
-        RoundedRectangle(cornerRadius: size * 0.225, style: .continuous)
-            .fill(.black)
-            .overlay {
-                ZStack {
-                    // Ring centrelines and widths measured from AppIcon.png (1024 px).
-                    Circle().strokeBorder(.white, lineWidth: size * 0.081).frame(width: size * 0.664, height: size * 0.664)
-                    Circle().strokeBorder(.white, lineWidth: size * 0.07).frame(width: size * 0.344, height: size * 0.344)
-                }
-            }
-            .frame(width: size, height: size)
-            .accessibilityHidden(true)
-    }
-}

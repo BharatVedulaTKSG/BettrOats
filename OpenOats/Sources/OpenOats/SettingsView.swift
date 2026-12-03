@@ -9,11 +9,11 @@ struct SettingsView: View {
     @ObservedObject var model: SettingsModel
 
     var body: some View {
-        TabView {
-            GeneralTab(model: model).tabItem { Label("General", systemImage: "gearshape") }
-            LiveTab(model: model).tabItem { Label("Live", systemImage: "captions.bubble") }
-            TranscriptionTab(model: model).tabItem { Label("Transcription", systemImage: "waveform") }
-            NotesTab(model: model).tabItem { Label("Notes", systemImage: "note.text") }
+        TabView(selection: $model.settingsTab) {
+            GeneralTab(model: model).tabItem { Label("General", systemImage: "gearshape") }.tag(SettingsModel.Tab.general)
+            LiveTab(model: model).tabItem { Label("Live", systemImage: "captions.bubble") }.tag(SettingsModel.Tab.live)
+            TranscriptionTab(model: model).tabItem { Label("Transcription", systemImage: "waveform") }.tag(SettingsModel.Tab.transcription)
+            NotesTab(model: model).tabItem { Label("Notes", systemImage: "note.text") }.tag(SettingsModel.Tab.notes)
         }
         .accessibilityIdentifier("settings.tabView")
         .frame(width: 560, height: 600)

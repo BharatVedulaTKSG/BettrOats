@@ -31,9 +31,6 @@ struct OpenOatsApp: App {
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 560, height: 640)
         .defaultPosition(.topTrailing)
-        Window("Welcome to BettrOats", id: OnboardingView.windowID) { OnboardingView(model: .shared) }
-            .windowStyle(.hiddenTitleBar)
-            .windowResizability(.contentSize)
         Settings { SettingsView(model: .shared) }
     }
 }
@@ -71,29 +68,23 @@ struct MenuBarLabel: View {
                 }
                 if !AppModel.shared.onboarded {
                     Dock.show()
-                    openWindow(id: OnboardingView.windowID)
+                    OnboardingPanel.shared.show()
                 }
             }
     }
 }
 
 extension MenuBarLabel {
-    /// A template glyph of the logo: two concentric rings. While recording the inner ring fills to a dot,
-    /// so the state reads by shape as well as weight.
+    /// A template glyph of the oat leaves: outlined when idle, filled while recording, so the state reads by shape.
     static func icon(recording: Bool) -> NSImage {
         let image = NSImage(size: NSSize(width: 18, height: 16), flipped: false) { _ in
-            // On the 2x pixel grid: stroke edges land on whole pixels.
-            NSColor.black.set()
-            let outer = NSBezierPath(ovalIn: NSRect(x: 2.25, y: 1.25, width: 13.5, height: 13.5))
-            outer.lineWidth = 1.5
-            outer.stroke()
-            if recording {
-                NSBezierPath(ovalIn: NSRect(x: 5.5, y: 4.5, width: 7, height: 7)).fill()
-            } else {
-                let inner = NSBezierPath(ovalIn: NSRect(x: 6.25, y: 5.25, width: 5.5, height: 5.5))
-                inner.lineWidth = 1.5
-                inner.stroke()
-            }
+            guard let context = NSGraphicsContext.current?.cgContext else { return false }
+            context.addPath(OatLeaves.cgPath(in: CGRect(x: 1.5, y: 0.5, width: 15, height: 15), flipped: true))
+            context.setFillColor(NSColor.black.cgColor)
+            context.setStrokeColor(NSColor.black.cgColor)
+            context.setLineWidth(1.2)
+            context.setLineJoin(.round)
+            if recording { context.fillPath() } else { context.strokePath() }
             return true
         }
         image.isTemplate = true

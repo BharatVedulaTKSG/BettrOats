@@ -80,11 +80,15 @@ final class SmokeTests: XCTestCase {
     func testOnboardingNeedsConsentAndShowsOnce() {
         app.launch()
         XCTAssertTrue(element("onboarding.root").waitForExistence(timeout: 10))
-        let done = app.buttons["Done"]
-        XCTAssertFalse(done.isEnabled)
+        let next = app.buttons["Continue"]
+        XCTAssertFalse(next.isEnabled)
         element("onboarding.consent").click()
-        XCTAssertTrue(done.isEnabled)
-        done.click()
+        XCTAssertTrue(next.isEnabled)
+        next.click()                    // → Permissions
+        app.buttons["Continue"].click() // → Claude
+        app.buttons["Next"].click()     // → Vocabulary
+        app.buttons["Next"].click()     // → Done
+        app.buttons["Done"].click()
         XCTAssertTrue(element("onboarding.root").waitForNonExistence(timeout: 5))
 
         app.terminate()

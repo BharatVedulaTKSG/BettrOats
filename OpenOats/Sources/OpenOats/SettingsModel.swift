@@ -224,6 +224,9 @@ final class SettingsModel: ObservableObject {
         calendarDenied = CalendarTitles.denied
     }
 
+    enum Tab: String, CaseIterable { case general, live, transcription, notes }
+    @Published var settingsTab = Tab.general
+
     // MARK: Permissions
 
     @Published private(set) var accessibility = TeamsWindows.allowed
