@@ -80,4 +80,45 @@ struct FakeSeparator: SpeakerSeparator {
         #expect(status.state == .done)
         #expect(try ws.onlyMeetingFile().contains("**Them:** Morning, the build is green."))
     }
+
+    @Test func onlyTheseLinesAreRelabelled() async throws {
+        let folder = try ws.recordedMeeting(seconds: 12)
+        _ = try await Processing.run(folder, options: options(FakeSeparator(separation: separation)))
+        // S1 speaks at 3 s and again at 9 s; the second stretch was someone else.
+        try Processing.relabelLines(folder, at: "00:00:09", from: "Speaker 1", to: "Cho Park")
+        let file = try ws.onlyMeetingFile()
+        #expect(file.contains("[00:00:03] **Speaker 1:** Morning, the build is green."))
+        #expect(file.contains("[00:00:09] **Cho Park:** Thanks, Ana."))
+        #expect(file.contains("  - Speaker 1\n"))
+        #expect(file.contains("  - Cho Park\n"))
+        #expect(try folder.readStatus().speakerNames == nil) // the voice keeps its label
+        #expect(VoiceBook.load(voiceBook).voices.isEmpty)    // and nothing is remembered from one stretch
+        let turns = try #require(folder.readCheckpoint("transcript", as: [Turn].self))
+        #expect(turns.map(\.speaker) == ["You", "Speaker 1", "Speaker 2", "Cho Park"])
+    }
+
+    @Test func teamsNoticesAreNotPeople() async throws {
+        let folder = try ws.recordedMeeting(seconds: 12)
+        for t in stride(from: 0.0, through: 12, by: 1) {
+            folder.appendTeamsSignal(TeamsSnapshot(t: t, people: [
+                .init(name: "Ana Silva left the meeting", muted: false), .init(name: "Has control of production tools", muted: false),
+                .init(name: "Ben Okafor", muted: true), .init(name: "Me Myself", muted: false),
+            ], me: "Me Myself"))
+        }
+        #expect(folder.teamsParticipants() == ["Ben Okafor"])
+        let status = try await Processing.run(folder, options: options(FakeSeparator(separation: separation)))
+        #expect(!(status.speakerNames ?? [:]).values.contains { $0.contains("left the meeting") })
+    }
+
+    @Test func aNoticeNamedBeforeTheFixGoesBackToSpeakerN() async throws {
+        let folder = try ws.recordedMeeting(seconds: 12)
+        _ = try await Processing.run(folder, options: options(FakeSeparator(separation: separation)))
+        try Processing.renameSpeaker(folder, from: "Speaker 2", to: "Ana Silva left the meeting", voiceBookURL: voiceBook)
+        #expect(try ws.onlyMeetingFile().contains("**Ana Silva left the meeting:**"))
+        Processing.repairNoticeNames(folder, voiceBookURL: voiceBook)
+        let file = try ws.onlyMeetingFile()
+        #expect(!file.contains("left the meeting"))
+        #expect(file.contains("[00:00:06] **Speaker 2:** I'll take the release notes."))
+        #expect(VoiceBook.load(voiceBook).voices.isEmpty)
+    }
 }

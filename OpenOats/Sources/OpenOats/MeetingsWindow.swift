@@ -350,6 +350,13 @@ struct MeetingDetail<Actions: View>: View {
             } catch {
                 Notifier.post("Couldn't rename \(old)", error.localizedDescription)
             }
+        } relabel: { time, old, new in
+            do {
+                try Processing.relabelLines(folder, at: time, from: old, to: new)
+                fileVersion += 1
+            } catch {
+                Notifier.post("Couldn't relabel \(old)", error.localizedDescription)
+            }
         }
     }
 

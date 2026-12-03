@@ -15,6 +15,8 @@ struct MeetingFileView: View {
     struct SpeakerMenu {
         var names: [String]
         var rename: (_ from: String, _ to: String) -> Void
+        /// Relabels only the lines from `time` until someone else speaks.
+        var relabel: (_ time: String, _ from: String, _ to: String) -> Void
     }
 
     let blocks: [Block]
@@ -100,11 +102,20 @@ struct MeetingFileView: View {
                     if let speaker, !continued {
                         if let menu = speakerMenu, speaker != "You" {
                             Menu {
-                                ForEach(menu.names.filter { $0 != speaker }, id: \.self) { name in
-                                    Button(name) { menu.rename(speaker, name) }
+                                Section("Everywhere \(speaker) speaks") {
+                                    ForEach(menu.names.filter { $0 != speaker }, id: \.self) { name in
+                                        Button(name) { menu.rename(speaker, name) }
+                                    }
+                                    Button("Other Name\u{2026}") { if let name = Self.askName(for: speaker) { menu.rename(speaker, name) } }
                                 }
-                                if !menu.names.isEmpty { Divider() }
-                                Button("Other Name…") { if let name = Self.askName(for: speaker) { menu.rename(speaker, name) } }
+                                Menu("Only These Lines") {
+                                    ForEach(menu.names.filter { $0 != speaker }, id: \.self) { name in
+                                        Button(name) { menu.relabel(time, speaker, name) }
+                                    }
+                                    Button("Other Name\u{2026}") {
+                                        if let name = Self.askName(for: speaker, onlyHere: true) { menu.relabel(time, speaker, name) }
+                                    }
+                                }
                             } label: {
                                 HStack(spacing: 3) {
                                     Text(speaker).font(Theme.eyebrow).textCase(.uppercase).tracking(0.6)
@@ -113,7 +124,7 @@ struct MeetingFileView: View {
                                 .foregroundStyle(Self.color(speaker))
                             }
                             .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                            .help("Who is this? Renaming fixes every line of theirs and remembers their voice.")
+                            .help("Who is this? Rename every line of theirs, or only these lines if two people got the same label.")
                             .accessibilityLabel("\(speaker), rename")
                         } else {
                             Text(speaker).font(Theme.eyebrow).textCase(.uppercase).tracking(0.6).foregroundStyle(Self.color(speaker))
@@ -133,10 +144,11 @@ struct MeetingFileView: View {
     }
 
     /// "Who is Speaker 2?" with a text field; nil when cancelled or empty.
-    @MainActor static func askName(for speaker: String) -> String? {
+    @MainActor static func askName(for speaker: String, onlyHere: Bool = false) -> String? {
         let alert = NSAlert()
-        alert.messageText = "Who is \(speaker)?"
-        alert.informativeText = "Every line of theirs in this Meeting is renamed, and their voice is remembered for next time."
+        alert.messageText = onlyHere ? "Who is speaking here?" : "Who is \(speaker)?"
+        alert.informativeText = onlyHere ? "Only these lines are relabelled; the rest of \(speaker)'s lines stay."
+            : "Every line of theirs in this Meeting is renamed, and their voice is remembered for next time."
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
         field.placeholderString = "Name"
         alert.accessoryView = field

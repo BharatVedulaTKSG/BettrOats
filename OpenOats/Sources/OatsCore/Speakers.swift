@@ -80,6 +80,17 @@ public struct TeamsSnapshot: Codable, Sendable, Equatable {
     }
 }
 
+extension TeamsSnapshot {
+    /// Teams lists notices among the people in a call ("Ana Silva left the meeting", "Has control of production
+    /// tools"); they are not people and never name a voice.
+    public static func isNotice(_ name: String) -> Bool {
+        let n = name.lowercased()
+        return ["left the meeting", "joined the meeting", "has left", "has joined", "control of", "is presenting",
+                "stopped presenting", "raised their hand", "raised a hand", "lobby", "was admitted", "was removed",
+                "is recording", "started recording", "stopped recording", "transcription"].contains { n.contains($0) }
+    }
+}
+
 extension MeetingFolder {
     public static let teamsSignalsName = "teams-signals.jsonl"
     public var teamsSignalsURL: URL { url.appendingPathComponent(Self.teamsSignalsName) }
@@ -87,7 +98,11 @@ extension MeetingFolder {
     public func readTeamsSignals() -> [TeamsSnapshot] {
         guard let data = try? Data(contentsOf: teamsSignalsURL) else { return [] }
         let decoder = JSONDecoder()
-        return data.split(separator: 0x0A).compactMap { try? decoder.decode(TeamsSnapshot.self, from: Data($0)) }
+        return data.split(separator: 0x0A).compactMap { line in
+            guard var snapshot = try? decoder.decode(TeamsSnapshot.self, from: Data(line)) else { return nil }
+            snapshot.people.removeAll { TeamsSnapshot.isNotice($0.name) }
+            return snapshot
+        }
     }
 
     public func appendTeamsSignal(_ snapshot: TeamsSnapshot) {
@@ -249,6 +264,11 @@ public enum SpeakerNaming {
             taken.insert(pick.name)
         }
         return out
+    }
+
+    /// "Speaker 3": a placeholder, never remembered as a voice.
+    public static func isNumbered(_ name: String) -> Bool {
+        name.range(of: #"^Speaker( \d+)?$"#, options: .regularExpression) != nil
     }
 
     /// Transcript labels for the voices: the given names, else "Speaker 1", "Speaker 2"… by first appearance.

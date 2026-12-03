@@ -238,7 +238,7 @@ public enum Processing {
             var names = status.speakerNames ?? [:]
             names[voice] = new
             status = try folder.updateStatus { $0.speakerNames = names }
-            if let voiceBookURL, let embedding = separation?.voices[voice] {
+            if let voiceBookURL, let embedding = separation?.voices[voice], !SpeakerNaming.isNumbered(new) {
                 var book = VoiceBook.load(voiceBookURL)
                 book.learn(new, embedding)
                 try? book.save(voiceBookURL)
@@ -250,15 +250,98 @@ public enum Processing {
             notes.turns = relabel(turns)
             try folder.writeCheckpoint("notes", notes)
         }
-        guard let path = status.meetingFile, let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else { return }
-        let renamed = Data(String(decoding: data, as: UTF8.self).components(separatedBy: "\n").map { line in
-            if line == "  - \(old)" { return "  - \(new)" }
-            return line.replacingOccurrences(of: "] **\(old):**", with: "] **\(new):**")
-        }.joined(separator: "\n").utf8)
-        try renamed.write(to: URL(fileURLWithPath: path), options: .atomic)
-        _ = try folder.updateStatus {
-            if $0.meetingFileHash == MeetingFileWriter.hash(data) { $0.meetingFileHash = MeetingFileWriter.hash(renamed) }
+        try editMeetingFile(folder) { lines in
+            lines = lines.map { line in
+                if line == "  - \(old)" { return "  - \(new)" }
+                return line.replacingOccurrences(of: "] **\(old):**", with: "] **\(new):**")
+            }
         }
+    }
+
+    /// Relabels one stretch of the transcript, the line at `time` (`hh:mm:ss`) and the lines straight after it from
+    /// the same speaker, for when one voice label covers two people. The rest of `old`'s lines, the voice's name and
+    /// the remembered voices stay as they are.
+    public static func relabelLines(_ folder: MeetingFolder, at time: String, from old: String, to new: String) throws {
+        let new = new.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !new.isEmpty, new != old else { return }
+        let lock = try folder.lock()
+        defer { withExtendedLifetime(lock) {} }
+        // Checkpoint turns: the one starting at `time`, then its run.
+        func relabel(_ turns: [Turn]) -> [Turn] {
+            guard let first = turns.firstIndex(where: { $0.speaker == old && clock($0.start) == time }) else { return turns }
+            var out = turns, i = first
+            while i < out.count, out[i].speaker == old {
+                out[i].speaker = new
+                i += 1
+            }
+            return out
+        }
+        if let turns = folder.readCheckpoint("transcript", as: [Turn].self) { try folder.writeCheckpoint("transcript", relabel(turns)) }
+        if var notes = folder.readCheckpoint("notes", as: Notes.self), let turns = notes.turns {
+            notes.turns = relabel(turns)
+            try folder.writeCheckpoint("notes", notes)
+        }
+        try editMeetingFile(folder) { lines in
+            guard let first = lines.firstIndex(where: { $0.hasPrefix("[\(time)] **\(old):**") }) else { return }
+            var i = first
+            while i < lines.count {
+                let line = lines[i]
+                if line.isEmpty { i += 1; continue }
+                guard line.hasPrefix("["), line.contains("] **\(old):**") else { break }
+                lines[i] = line.replacingOccurrences(of: "] **\(old):**", with: "] **\(new):**")
+                i += 1
+            }
+            // Participants: add the new name; drop the old one if no line of theirs is left.
+            let stillThere = lines.contains { $0.contains("] **\(old):**") }
+            if let end = lines.dropFirst().firstIndex(of: "---"), let header = lines[..<end].firstIndex(of: "participants:") {
+                var names = lines[(header + 1)..<end].prefix { $0.hasPrefix("  - ") }.map { String($0.dropFirst(4)) }
+                let count = names.count
+                if !stillThere { names.removeAll { $0 == old } }
+                if !names.contains(new) { names.append(new) }
+                lines.replaceSubrange((header + 1)..<(header + 1 + count), with: names.map { "  - \($0)" })
+            }
+        }
+    }
+
+    /// Meetings named before notices were filtered out ("Ana Silva left the meeting" as a speaker): the voice goes back
+    /// to "Speaker N" and the notice is forgotten as a voice. Safe to run on every launch.
+    public static func repairNoticeNames(_ folder: MeetingFolder, voiceBookURL: URL?) {
+        guard let status = try? folder.readStatus(), status.state == .done,
+              let names = status.speakerNames, names.values.contains(where: TeamsSnapshot.isNotice) else { return }
+        let separation = folder.readCheckpoint("speakers", as: SpeakerSeparation.self)
+        for (voice, name) in names where TeamsSnapshot.isNotice(name) {
+            var cleaned = names.filter { $0.key != voice }
+            let label = separation.flatMap { SpeakerNaming.labels($0, names: cleaned)[voice] } ?? "Speaker"
+            cleaned[voice] = nil
+            try? renameSpeaker(folder, from: name, to: label, voiceBookURL: nil)
+            _ = try? folder.updateStatus { $0.speakerNames = cleaned }
+        }
+        if let voiceBookURL {
+            var book = VoiceBook.load(voiceBookURL)
+            let notices = book.voices.keys.filter(TeamsSnapshot.isNotice)
+            if !notices.isEmpty {
+                notices.forEach { book.forget($0) }
+                try? book.save(voiceBookURL)
+            }
+        }
+    }
+
+    /// Rewrites the Meeting file's lines; an unedited file stays recognised as unedited.
+    static func editMeetingFile(_ folder: MeetingFolder, _ change: (inout [String]) -> Void) throws {
+        guard let path = try folder.readStatus().meetingFile, let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else { return }
+        var lines = String(decoding: data, as: UTF8.self).components(separatedBy: "\n")
+        change(&lines)
+        let edited = Data(lines.joined(separator: "\n").utf8)
+        guard edited != data else { return }
+        try edited.write(to: URL(fileURLWithPath: path), options: .atomic)
+        _ = try folder.updateStatus {
+            if $0.meetingFileHash == MeetingFileWriter.hash(data) { $0.meetingFileHash = MeetingFileWriter.hash(edited) }
+        }
+    }
+
+    static func clock(_ t: TimeInterval) -> String {
+        let s = Int(t)
+        return String(format: "%02d:%02d:%02d", s / 3600, s / 60 % 60, s % 60)
     }
 
     /// Clears the Notes so the next run writes them again (`oats notes`, or after changing the Notes backend).

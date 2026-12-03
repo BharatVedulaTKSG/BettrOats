@@ -149,7 +149,7 @@ public enum TeamsRoster {
         guard let first = parts.first, !first.isEmpty else { return nil }
         let me = first.lowercased().hasPrefix("myself")
         let name = me ? (parts.count > 1 ? parts[1] : "") : first
-        guard !name.isEmpty else { return nil }
+        guard !name.isEmpty, !TeamsSnapshot.isNotice(label) else { return nil }
         let words = Set(parts.dropFirst().map { $0.lowercased() })
         // Teams says "muted" on a muted tile and nothing on an unmuted one (only your own tile says "Unmuted").
         let muted: Bool? = words.contains("muted") ? true : false
