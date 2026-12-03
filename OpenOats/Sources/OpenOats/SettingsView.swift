@@ -42,80 +42,57 @@ struct GeneralTab: View {
                     if model.hotkey != nil, !model.recordingHotkey { Button("Turn Off") { model.hotkey = nil } }
                 }
             }
-            Section {
-                Toggle("Cancel echo from your speakers", isOn: $model.settings.echoCancellation)
+            Section("Microphone") {
+                Toggle("Remove echo", isOn: $model.settings.echoCancellation)
+                    .help("Leaves out what your mic picks up from your speakers, so the other side isn't transcribed twice.")
                     .accessibilityIdentifier("settings.echoCancellation")
-                Toggle("Don't record me while I'm muted in Teams", isOn: $model.settings.followTeamsMute)
+                Toggle("Pause while muted in Teams", isOn: $model.settings.followTeamsMute)
+                    .help("Your mic records silence until you unmute in Teams.")
                     .accessibilityIdentifier("settings.followTeamsMute")
-            } header: { Text("Microphone") } footer: {
-                Text("Without headphones your mic also hears the other side, which would be transcribed a second time as You. "
-                    + "OpenOats compares your mic with what your speakers played and leaves out the echo, keeping you even when "
-                    + "you talk over someone. The audio itself isn't changed. Muted in Teams: your mic records silence until you unmute "
-                    + "(read from Teams' mic button; needs the Accessibility permission).")
-                    .foregroundStyle(.secondary)
             }
-            Section {
+            Section("Calls") {
                 Toggle("Ask to record when a call starts", isOn: $model.settings.askToRecordCalls)
+                    .help("Recording stops by itself about 20 seconds after the call ends.")
                     .accessibilityIdentifier("settings.askToRecordCalls")
                 ForEach(model.settings.ignoredCallApps, id: \.self) { id in
                     LabeledContent("Not asking for \(CallApp.named(id)?.name ?? id)") {
                         Button("Ask Again") { model.settings.ignoredCallApps.removeAll { $0 == id } }
                     }
                 }
-            } header: { Text("Meeting detection") } footer: {
-                Text("Asks when Zoom, Teams, FaceTime, Slack, a browser tab or another call app uses your microphone along with your speakers or camera. "
-                    + "Either way, a recording stops by itself about 20 seconds after its call ends.")
-                    .foregroundStyle(.secondary)
+                Toggle("Title from Teams", isOn: $model.settings.titleFromTeams)
+                    .help("Names the Meeting after the Teams meeting, or \u{201C}Call with \u{2026}\u{201D} the people in it.")
+                    .accessibilityIdentifier("settings.titleFromTeams")
+                Toggle("Title from Calendar", isOn: model.calendarTitles)
+                    .help("Otherwise, names the Meeting after the calendar event you were in.")
+                    .accessibilityIdentifier("settings.titleFromCalendar")
+                if model.settings.titleFromTeams, !TeamsWindows.allowed {
+                    PermissionRow(title: "Accessibility", url: TeamsWindows.privacySettings)
+                }
+                if model.calendarDenied {
+                    PermissionRow(title: "Calendars", url: CalendarTitles.privacySettings)
+                }
             }
             Section {
-                Toggle("Split the other side into speakers after the call", isOn: $model.settings.separateSpeakers)
+                Toggle("Separate speakers", isOn: $model.settings.separateSpeakers)
+                    .help("After the call, the other side is split into voices on this Mac.")
                     .accessibilityIdentifier("settings.separateSpeakers")
-                Toggle("Name them from Teams: who's in the call and unmuted", isOn: $model.settings.teamsSpeakerNames)
+                Toggle("Names from Teams", isOn: $model.settings.teamsSpeakerNames)
+                    .help("Uses who was in the call and unmuted while each voice spoke.")
                     .disabled(!model.settings.separateSpeakers)
-                Toggle("Also use Teams' speaking ring", isOn: $model.settings.teamsSpeakingRing)
+                Toggle("Use the speaking ring", isOn: $model.settings.teamsSpeakingRing)
+                    .help("Reads the blue ring around a Teams tile. Nothing is saved.")
                     .disabled(!model.settings.separateSpeakers || !model.settings.teamsSpeakerNames)
                 if model.settings.teamsSpeakingRing, !TeamsRing.allowed {
-                    LabeledContent("Needs Screen Recording permission to see the ring.") {
-                        Button("Open System Settings") { NSWorkspace.shared.open(TeamsRing.privacySettings) }
-                    }
+                    PermissionRow(title: "Screen Recording", url: TeamsRing.privacySettings)
                 }
-                LabeledContent("Remembered voices: \(model.rememberedVoices)") {
-                    Button("Forget All…", role: .destructive) { model.forgetVoices() }.disabled(model.rememberedVoices == 0)
+                LabeledContent("Remembered voices") {
+                    HStack {
+                        Text("\(model.rememberedVoices)").foregroundStyle(.secondary)
+                        Button("Forget All\u{2026}", role: .destructive) { model.forgetVoices() }.disabled(model.rememberedVoices == 0)
+                    }
                 }
             } header: { Text("Speakers") } footer: {
-                Text("After a call, the other side is split into voices on this Mac and named from what Teams showed: who was "
-                    + "in the call, who was unmuted while each voice spoke, and the speaking ring around their tile (read from "
-                    + "the Teams window only, never saved). Unclear voices stay \"Speaker 1\", \"Speaker 2\"; click a name in "
-                    + "a Meeting to correct it. Voices you name are remembered on this Mac to recognise people next time.")
-                    .foregroundStyle(.secondary)
-            }
-            Section {
-                Toggle("Name Teams calls from the Teams window", isOn: $model.settings.titleFromTeams)
-                    .accessibilityIdentifier("settings.titleFromTeams")
-                if model.settings.titleFromTeams, !TeamsWindows.allowed {
-                    LabeledContent("Needs Accessibility permission to read Teams' window titles.") {
-                        Button("Open System Settings") { NSWorkspace.shared.open(TeamsWindows.privacySettings) }
-                    }
-                }
-                Toggle("Name Meetings after calendar events", isOn: model.calendarTitles)
-                    .accessibilityIdentifier("settings.titleFromCalendar")
-                if model.calendarDenied {
-                    LabeledContent("OpenOats isn't allowed to read your calendar.") {
-                        Button("Open System Settings") { NSWorkspace.shared.open(CalendarTitles.privacySettings) }
-                    }
-                }
-            } header: { Text("Meeting titles") } footer: {
-                Text("Teams: while you record a Teams call, OpenOats reads the titles of Teams' windows (nothing else) and names the "
-                    + "Meeting after the meeting, or \"Call with …\" the people in it, updating it if someone joins. "
-                    + "Calendar: otherwise, after a recording, the Meeting is named after the event you were in. "
-                    + "Both are read on this Mac and aren't sent anywhere.")
-                    .foregroundStyle(.secondary)
-            }
-            Section {
-                TextEditor(text: $model.vocabulary).font(.body).frame(height: 110)
-            } header: { Text("Vocabulary") } footer: {
-                Text("Names and terms, one per line. They fix misheard words in the Transcript when a Notes backend is set.")
-                    .foregroundStyle(.secondary)
+                Text("Click a name in a Meeting to fix it.").foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)
@@ -130,15 +107,21 @@ struct AITab: View {
     var body: some View {
         Form {
             BackendSection(
-                title: "Notes backend", offName: "None", presets: Preset<NotesBackendType>.all,
-                footer: "None: the Meeting file has the Transcript only. A cloud Preset sends the Transcript to its server.",
+                title: "Notes", offName: "None", presets: Preset<NotesBackendType>.all,
+                footer: "Cloud services receive the transcript.",
                 choice: model.choice(\.notes, presets: Preset<NotesBackendType>.all, off: .none, custom: .openAICompatible),
                 config: $model.settings.notes, key: model.apiKey(\.notes), status: model.notesTest, test: model.testNotes
             )
             .accessibilityIdentifier("settings.notesBackend")
+            if model.settings.notes.type != .none {
+                Section("Vocabulary") {
+                    TextEditor(text: $model.vocabulary).font(.body).frame(height: 80)
+                        .help("Names and terms, one per line, to fix misheard words.")
+                }
+            }
             BackendSection(
-                title: "Transcription backend", offName: "On-device", presets: Preset<TranscriptionBackendType>.all,
-                footer: "On-device: audio never leaves this Mac. A cloud Preset uploads the audio to its server.",
+                title: "Transcription", offName: "On-device", presets: Preset<TranscriptionBackendType>.all,
+                footer: "On-device keeps audio on this Mac.",
                 choice: model.choice(\.transcription, presets: Preset<TranscriptionBackendType>.all, off: .onDevice, custom: .openAIStyle),
                 config: $model.settings.transcription, key: model.apiKey(\.transcription), status: model.transcriptionTest,
                 test: model.testTranscription
@@ -170,32 +153,24 @@ struct OnDeviceModelSection: View {
         Section {
             Picker("Model", selection: choice) {
                 ForEach(OnDeviceModel.allCases, id: \.rawValue) { m in
-                    option(m == .default ? "\(m.label) (default)" : m.label, m.summary).tag(m.rawValue)
+                    option(m.label, m.summary).tag(m.rawValue)
                 }
-                option("Automatic by language", "Parakeet v3 for English and 24 other European languages, Whisper for the rest. "
-                    + "For \(SettingsModel.languageName(language)) that's \(OnDeviceModel.automatic(for: language).label).")
-                    .tag(OnDeviceModel.automaticValue)
+                option("Automatic", "By language").tag(OnDeviceModel.automaticValue)
             }
             .pickerStyle(.radioGroup)
             .accessibilityIdentifier("settings.onDeviceModel")
             if !chosen.handles(language) {
-                Label("\(chosen.label) can't transcribe \(SettingsModel.languageName(language)), your meeting language. "
-                    + "Choose Whisper or Automatic by language, or change the language under General.", systemImage: "exclamationmark.triangle.fill")
+                Label("Can't do \(SettingsModel.languageName(language)). Choose Whisper.", systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(Theme.attention)
             }
-        } header: { Text("On-device model") } footer: {
-            Text("Models download the first time they're used and stay on this Mac. The live transcript always uses Parakeet: "
-                + "the one chosen here, or Parakeet v3 with Whisper or Automatic.")
-                .foregroundStyle(.secondary)
-        }
+        } header: { Text("Model") }
     }
 
     private func option(_ title: String, _ detail: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+        HStack(spacing: 6) {
             Text(title)
-            Text(detail).font(Theme.meta).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text(detail).font(Theme.meta).foregroundStyle(.secondary)
         }
-        .padding(.vertical, 2)
     }
 }
 
@@ -276,7 +251,7 @@ struct ClaudeSection: View {
         Section {
             LabeledContent("Claude app") {
                 HStack {
-                    if model.inClaudeApp { Label("Connected", systemImage: "checkmark.circle.fill").foregroundStyle(.green) }
+                    if model.inClaudeApp { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).help("Connected") }
                     Button(model.inClaudeApp ? "Remove" : "Install", action: model.toggleClaudeApp)
                         .disabled(!model.inClaudeApp && !ClaudeConnection.hasDesktop)
                         .accessibilityIdentifier("settings.claudeApp")
@@ -285,7 +260,7 @@ struct ClaudeSection: View {
             LabeledContent("Claude Code") {
                 HStack {
                     if model.claudeBusy { ProgressView().controlSize(.small) }
-                    if model.inClaudeCode { Label("Connected", systemImage: "checkmark.circle.fill").foregroundStyle(.green) }
+                    if model.inClaudeCode { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).help("Connected") }
                     Button(model.inClaudeCode ? "Remove" : "Install", action: model.toggleClaudeCode)
                         .disabled(model.claudeBusy || !model.inClaudeCode && ClaudeConnection.claudeCodeCLI() == nil)
                         .accessibilityIdentifier("settings.claudeCode")
@@ -295,11 +270,21 @@ struct ClaudeSection: View {
                 Text(message).foregroundStyle(.secondary)
             }
         } header: { Text("Claude") } footer: {
-            Text("Lets Claude list, read and search your Meetings, and follow the live transcript of a call, when you ask it to. "
-                + "It reads the files on this Mac; a Meeting reaches Claude's servers only as part of a conversation in which "
-                + "Claude reads it. Try: \u{201C}Summarise my last call\u{201D} or \u{201C}What did we decide about the release this week?\u{201D}")
-                .foregroundStyle(.secondary)
+            Text("Lets Claude read your Meetings when you ask.").foregroundStyle(.secondary)
         }
         .onAppear(perform: model.refreshClaude)
+    }
+}
+
+/// A permission OpenOats needs, with a button to the place in System Settings that grants it.
+struct PermissionRow: View {
+    let title: String, url: URL
+
+    var body: some View {
+        LabeledContent {
+            Button("Allow\u{2026}") { NSWorkspace.shared.open(url) }
+        } label: {
+            Label("Needs \(title)", systemImage: "exclamationmark.triangle.fill").foregroundStyle(Theme.attention)
+        }
     }
 }

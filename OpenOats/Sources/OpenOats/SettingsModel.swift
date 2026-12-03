@@ -64,10 +64,10 @@ final class SettingsModel: ObservableObject {
         do {
             if inClaudeApp {
                 try ClaudeConnection.removeFromDesktop()
-                claudeMessage = "Removed from the Claude app. Quit and reopen Claude to finish."
+                claudeMessage = "Removed. Restart Claude to finish."
             } else {
                 try ClaudeConnection.addToDesktop(command: Self.oatsCommand)
-                claudeMessage = "Added to the Claude app. Quit and reopen Claude, then ask it about your Meetings."
+                claudeMessage = "Added. Restart Claude to use it."
             }
         } catch {
             claudeMessage = error.localizedDescription
@@ -77,7 +77,7 @@ final class SettingsModel: ObservableObject {
 
     func toggleClaudeCode() {
         guard let cli = ClaudeConnection.claudeCodeCLI() else {
-            claudeMessage = "Claude Code isn't installed (no claude command found)."
+            claudeMessage = "Claude Code isn't installed."
             return
         }
         let arguments = inClaudeCode ? ClaudeConnection.claudeCodeRemoveArguments : ClaudeConnection.claudeCodeAddArguments(command: Self.oatsCommand)
@@ -98,7 +98,7 @@ final class SettingsModel: ObservableObject {
             }.value
             claudeBusy = false
             if status == 0 {
-                claudeMessage = removing ? "Removed from Claude Code." : "Added to Claude Code. New Claude Code sessions can read your Meetings."
+                claudeMessage = removing ? "Removed from Claude Code." : "Added to Claude Code."
             } else {
                 claudeMessage = "Claude Code said: " + output.trimmingCharacters(in: .whitespacesAndNewlines)
             }

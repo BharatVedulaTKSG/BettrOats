@@ -42,10 +42,10 @@ public enum OnDeviceModel: String, Sendable, CaseIterable {
     /// One line for Settings.
     public var summary: String {
         switch self {
-        case .parakeet: "25 European languages including English. Fast. About 0.5 GB."
-        case .parakeetV2: "English only. Often a little more accurate on English than v3. About 0.5 GB."
-        case .parakeetSmall: "English only. Smallest and quickest, less accurate. About 0.2 GB."
-        case .whisper: "About 99 languages, including Telugu and Hindi. Slower. About 1.5 GB."
+        case .parakeet: "25 languages · 0.5 GB"
+        case .parakeetV2: "English · 0.5 GB"
+        case .parakeetSmall: "English · fastest · 0.2 GB"
+        case .whisper: "99 languages, incl. Telugu · slower · 1.5 GB"
         }
     }
 
