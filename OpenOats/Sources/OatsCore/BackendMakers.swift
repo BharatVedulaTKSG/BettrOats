@@ -10,9 +10,13 @@ public struct BackendSetup<Kind: Sendable>: Sendable {
     public var contextTokens: Int
     /// Settings' Vocabulary lines, for backends that can bias recognition toward them.
     public var vocabulary: [String]
+    /// Indian languages to route to the Indic model (on-device only).
+    public var indianLanguages: [String]
 
-    public init(type: Kind, address: String?, model: String?, apiKey: String?, contextTokens: Int, vocabulary: [String] = []) {
+    public init(type: Kind, address: String?, model: String?, apiKey: String?, contextTokens: Int, vocabulary: [String] = [],
+                indianLanguages: [String] = []) {
         self.vocabulary = vocabulary
+        self.indianLanguages = indianLanguages
         self.type = type
         self.address = address
         self.model = model

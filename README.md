@@ -36,7 +36,11 @@ Everything is transcribed on your Mac. Nothing is uploaded unless you choose a c
 - **No echo.** Without headphones, your mic also picks up the other side through your speakers. BettrOats removes
   that echo, so their words don't show up a second time as yours.
 - **Vocabulary.** Names and terms are spelled the way you write them, in the live transcript and the saved one.
-  Parakeet is nudged toward them by sound, and anything still misheard is corrected by spelling.
+  Parakeet is nudged toward them by sound, and anything still misheard is corrected by spelling. Each meeting adds
+  its own names too: the people in the call, voices you've named, and unusual words in its title.
+- **Telugu, Hindi, Tinglish and Hinglish.** Turn them on in Settings › Transcription. A sentence Parakeet is unsure of,
+  or that comes out as English-sounding nonsense, is checked; Telugu or Hindi goes to Indic-Transcribe-Flex, which
+  keeps English words in English letters. One-time download of about 1.2 GB.
 - **Claude, built in.** One click connects BettrOats to the Claude app and Claude Code. Claude can then list, read and
   search your meetings and follow a live call. Ask things like "Summarise my last call" or "What did we decide about
   the release this week?"
@@ -202,6 +206,11 @@ MIT License. The recorder, processing pipeline, meeting file format and much of 
 are merged from the `upstream` remote (`git fetch upstream && git merge upstream/main`). Speech recognition and
 speaker separation come from [FluidAudio](https://github.com/FluidInference/FluidAudio) and
 [WhisperKit](https://github.com/argmaxinc/WhisperKit).
+
+Built with Indic-Transcribe-Flex from Bodhan AI / AI4Bharat
+([bodhan-ai/indic-transcribe-flex](https://huggingface.co/bodhan-ai/indic-transcribe-flex), from NVIDIA Canary-1B-v2),
+via the CoreML port [Muesli-HQ/indic-transcribe-flex-coreml](https://huggingface.co/Muesli-HQ/indic-transcribe-flex-coreml).
+The model is downloaded separately, with its licence, the Indic Open Model License v1.0.
 
 ## License
 

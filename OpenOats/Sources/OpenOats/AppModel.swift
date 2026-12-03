@@ -417,6 +417,32 @@ final class AppModel: ObservableObject {
         do { try process.run() } catch { modelDownload = nil }
     }
 
+    /// Progress of the Indian-language model's download (0…1), nil when none is running.
+    @Published var indicDownload: Double?
+
+    /// Fetches Indic-Transcribe-Flex (about 1.2 GB) in the background, reporting progress.
+    func downloadIndicModel() {
+        guard indicDownload == nil else { return }
+        let process = Self.oatsChild("indic", "--download")
+        let pipe = Pipe()
+        process.standardError = pipe
+        pipe.fileHandleForReading.readabilityHandler = { handle in
+            let text = String(decoding: handle.availableData, as: UTF8.self)
+            guard let percent = text.components(separatedBy: "…").last.flatMap({ Double($0.replacingOccurrences(of: "%", with: "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)) }) else { return }
+            Task { @MainActor in AppModel.shared.indicDownload = percent / 100 }
+        }
+        process.terminationHandler = { _ in
+            pipe.fileHandleForReading.readabilityHandler = nil
+            Task { @MainActor in
+                AppModel.shared.indicDownload = nil
+                SettingsModel.shared.objectWillChange.send()
+            }
+        }
+        indicDownload = 0
+        do { try process.run() } catch { indicDownload = nil }
+    }
+
     private func finished(_ folder: MeetingFolder) {
         let status = try? folder.readStatus()
         switch status?.state {

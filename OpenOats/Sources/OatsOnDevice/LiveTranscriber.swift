@@ -27,6 +27,8 @@ public final class LiveTranscriber: @unchecked Sendable {
         var speechStart: Int?
         var recent: [[Float]] = []
         var lastPartialAt = 0
+        /// The Indian language this track's last line was in: its next lines are written by the Indic model too.
+        var indian: String?
     }
 
     private let vad: VadManager
@@ -34,19 +36,22 @@ public final class LiveTranscriber: @unchecked Sendable {
     /// Spelled as written in every line; `oats live` adds the Meeting's own names as they appear.
     public var vocabulary: Vocabulary
     private let booster: VocabularyBooster?
+    /// Telugu, Hindi… routed to Indic-Transcribe-Flex when Parakeet is unsure (Settings → Transcription).
+    private let indian: IndicRouter
     private var tracks: [Track: TrackState] = [.mic: TrackState(), .system: TrackState()]
 
-    private init(vad: VadManager, asr: AsrManager, vocabulary: Vocabulary, booster: VocabularyBooster?) {
+    private init(vad: VadManager, asr: AsrManager, vocabulary: Vocabulary, booster: VocabularyBooster?, indian: IndicRouter) {
         self.vad = vad
         self.asr = asr
         self.vocabulary = vocabulary
         self.booster = booster
+        self.indian = indian
     }
 
     /// Loads Silero VAD and a Parakeet model, downloading either if missing: the one chosen in Settings, or Parakeet v3
     /// when Automatic or Whisper is chosen (Whisper is too slow to keep up live). Throws for a language Parakeet
     /// doesn't cover.
-    public static func load(language: String?, choice: String? = nil, vocabulary: [String] = [],
+    public static func load(language: String?, choice: String? = nil, vocabulary: [String] = [], indianLanguages: [String] = [],
                             modelsRoot: URL = OnDeviceTranscription.defaultModelsRoot) async throws -> LiveTranscriber {
         let code = OnDeviceTranscription(language: language).language
         let chosen = OnDeviceModel.resolve(choice, language: code)
@@ -58,7 +63,9 @@ public final class LiveTranscriber: @unchecked Sendable {
         let asr = AsrManager(config: .default)
         try await asr.loadModels(try await AsrModels.load(from: onDevice.parakeetDirectory(model), version: model.parakeetVersion!))
         let terms = Vocabulary(vocabulary)
-        return LiveTranscriber(vad: vad, asr: asr, vocabulary: terms, booster: try? await VocabularyBooster.load(terms))
+        let indian = IndicRouter(languages: indianLanguages)
+        await indian.prepare()
+        return LiveTranscriber(vad: vad, asr: asr, vocabulary: terms, booster: try? await VocabularyBooster.load(terms), indian: indian)
     }
 
     /// How far into the Meeting a track has been run through the VAD, in seconds.
@@ -107,10 +114,12 @@ public final class LiveTranscriber: @unchecked Sendable {
             }
         }
         state.pending.removeFirst(read)
+        // In an Indian language the Indic model writes the partials too, less often (it's slower than Parakeet).
         if let start = state.speechStart, state.speech.count >= Self.minimumSamples,
-           state.speech.count - state.lastPartialAt >= partialSpacing {
+           state.speech.count - state.lastPartialAt >= (state.indian == nil ? partialSpacing : 24_000) {
             state.lastPartialAt = state.speech.count
-            let text = await transcribe(state.speech)
+            let text = if let language = state.indian { await indian.transcribe(state.speech, language: language)?.text ?? "" }
+                else { await transcribe(state.speech).text }
             out.append(LiveLine(kind: .partial, track: track, start: seconds(start),
                                 end: seconds(start + state.speech.count), text: text))
         }
@@ -140,19 +149,28 @@ public final class LiveTranscriber: @unchecked Sendable {
         state.lastPartialAt = 0
         state.speechStart = keepGoing ? start + speech.count : nil
         guard speech.count >= Self.minimumSamples / 2 else { return nil }
-        let text = await transcribe(speech)
+        var (text, sureness) = await transcribe(speech)
+        // Unsure, or already speaking an Indian language: check which language, and let the Indic model write it.
+        if indian.isOn, IndicRouter.suspect(text, confidence: sureness) || state.indian != nil {
+            let indic = await indian.read(speech)
+            state.indian = indic?.language
+            if let indic { text = vocabulary.apply(indic.text) }
+        }
         guard !text.isEmpty else { return nil }
         return LiveLine(kind: .final, track: track, start: seconds(start), end: seconds(start + speech.count), text: text)
     }
 
-    private func transcribe(_ samples: [Float]) async -> String {
+    /// Parakeet's reading, and how sure it was (the mean over its tokens).
+    private func transcribe(_ samples: [Float]) async -> (text: String, sureness: Double) {
         let audio = samples + [Float](repeating: 0, count: max(0, Self.minimumSamples - samples.count))
-        guard let result = try? await asr.transcribe(audio, source: .system) else { return "" }
+        guard let result = try? await asr.transcribe(audio, source: .system) else { return ("", 0) }
         var texts = [result.text]
         if let booster {
             VocabularyBooster.apply(await booster.replacements(result.text, tokens: result.tokenTimings ?? [], samples: audio), to: &texts)
         }
-        return vocabulary.apply(texts[0]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let confidences = (result.tokenTimings ?? []).map(\.confidence)
+        let sureness = confidences.isEmpty ? 0 : Double(confidences.reduce(0, +)) / Double(confidences.count)
+        return (vocabulary.apply(texts[0]).trimmingCharacters(in: .whitespacesAndNewlines), sureness)
     }
 
     private func seconds(_ samples: Int) -> TimeInterval { Double(samples) / TrackAudio.sampleRate }

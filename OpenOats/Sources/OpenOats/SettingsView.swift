@@ -186,6 +186,9 @@ struct TranscriptionTab: View {
             if model.settings.transcription.type == .onDevice {
                 OnDeviceModelSection(model: model)
             }
+            if model.settings.transcription.type == .onDevice {
+                IndianLanguagesSection(model: model)
+            }
             Section {
                 TextEditor(text: $model.vocabulary).font(.body).frame(height: 80)
                 Toggle("Add names from each meeting", isOn: $model.settings.autoVocabulary)
@@ -354,3 +357,48 @@ struct ClaudeSection: View {
     }
 }
 
+
+/// Telugu and Hindi (and the English mixed in with them) through Indic-Transcribe-Flex: which languages, and the
+/// model's one-time download. The credit line is the model licence's requirement.
+struct IndianLanguagesSection: View {
+    @ObservedObject var model: SettingsModel
+    @ObservedObject private var app = AppModel.shared
+
+    private static let languages = [("te", "Telugu"), ("hi", "Hindi")]
+
+    private func binding(_ code: String) -> Binding<Bool> {
+        Binding { model.settings.indianLanguages.contains(code) } set: { on in
+            model.settings.indianLanguages.removeAll { $0 == code }
+            if on { model.settings.indianLanguages.append(code) }
+        }
+    }
+
+    var body: some View {
+        Section {
+            ForEach(Self.languages, id: \.0) { code, name in
+                Toggle(name, isOn: binding(code))
+            }
+            if !model.settings.indianLanguages.isEmpty {
+                if #available(macOS 15, *) {
+                    LabeledContent("Model") {
+                        if let progress = app.indicDownload {
+                            ProgressView(value: progress).frame(width: 140)
+                        } else if IndicModelFiles.isDownloaded() {
+                            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).help("Downloaded")
+                        } else {
+                            Button("Download (1.2 GB)", action: app.downloadIndicModel)
+                        }
+                    }
+                } else {
+                    Text("Needs macOS 15 or later.").foregroundStyle(.secondary)
+                }
+            }
+        } header: { Text("Indian languages") } footer: {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Lines Parakeet is unsure of are checked; Telugu or Hindi go to a model made for them, with English words kept in English letters.")
+                Text(verbatim: IndicModelFiles.credit)
+            }
+            .foregroundStyle(.secondary)
+        }
+    }
+}

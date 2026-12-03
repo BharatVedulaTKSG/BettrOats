@@ -9,13 +9,17 @@ public struct TimedSegment: Codable, Sendable, Equatable {
     public var speaker: String?
     /// How sure the recogniser was (0…1, the mean over its tokens); nil when it doesn't say.
     public var confidence: Double?
+    /// The language, when it was picked line by line (an Indian language routed to Indic-Transcribe-Flex).
+    public var language: String?
 
-    public init(start: TimeInterval, end: TimeInterval, text: String, speaker: String? = nil, confidence: Double? = nil) {
+    public init(start: TimeInterval, end: TimeInterval, text: String, speaker: String? = nil, confidence: Double? = nil,
+                language: String? = nil) {
         self.start = start
         self.end = end
         self.text = text
         self.speaker = speaker
         self.confidence = confidence
+        self.language = language
     }
 }
 

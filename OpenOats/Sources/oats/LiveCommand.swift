@@ -10,7 +10,8 @@ import OatsOnDevice
 func liveCommand(_ id: String, language: String, choice: String?, fromEnd: Bool = false, removeEcho: Bool = true) async throws {
     guard let folder = meetingStore.folder(id: id) else { throw CLIError("No Meeting \(id).") }
     let live = try await LiveTranscriber.load(language: (try? folder.readStatus().language) ?? language, choice: choice,
-                                              vocabulary: settings.load().vocabulary)
+                                              vocabulary: settings.load().vocabulary,
+                                              indianLanguages: settings.load().indianLanguages)
     defer { Task { await live.unload() } }
     if !FileManager.default.fileExists(atPath: folder.liveLinesURL.path) { // turned back on: keep the earlier lines
         FileManager.default.createFile(atPath: folder.liveLinesURL.path, contents: nil)

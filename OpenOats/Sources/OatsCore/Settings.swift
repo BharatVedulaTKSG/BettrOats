@@ -9,6 +9,9 @@ public struct Settings: Codable, Sendable, Equatable {
     public var vocabulary: [String] = []
     /// Add each Meeting's own names to the Vocabulary while transcribing it (`AutoVocabulary`).
     public var autoVocabulary = true
+    /// Indian languages spoken in your calls (e.g. ["te", "hi"]): stretches Parakeet is unsure of are checked and,
+    /// when they're one of these, transcribed by Indic-Transcribe-Flex. Empty = off.
+    public var indianLanguages: [String] = []
     public var transcription = TranscriptionConfig(type: .onDevice)
     public var notes = NotesConfig(type: .none)
     /// nil = `NotesWriter.defaultPrompt` (Reset sets it back to nil).
@@ -48,6 +51,7 @@ public struct Settings: Codable, Sendable, Equatable {
         language = try c.decodeIfPresent(String.self, forKey: .language)
         vocabulary = try c.decodeIfPresent([String].self, forKey: .vocabulary) ?? []
         autoVocabulary = try c.decodeIfPresent(Bool.self, forKey: .autoVocabulary) ?? true
+        indianLanguages = try c.decodeIfPresent([String].self, forKey: .indianLanguages) ?? []
         transcription = try c.decodeIfPresent(TranscriptionConfig.self, forKey: .transcription) ?? d.transcription
         notes = try c.decodeIfPresent(NotesConfig.self, forKey: .notes) ?? d.notes
         notesPrompt = try c.decodeIfPresent(String.self, forKey: .notesPrompt)
@@ -172,6 +176,7 @@ public struct SettingsStore: @unchecked Sendable {
         let address = config.address ?? preset?.address
         let model = config.model.flatMap { $0.isEmpty ? nil : $0 } ?? preset?.model
         return BackendSetup(type: config.type, address: address, model: model, apiKey: apiKey(for: config),
-                            contextTokens: BackendSetup<K>.contextTokens(address), vocabulary: load().vocabulary)
+                            contextTokens: BackendSetup<K>.contextTokens(address), vocabulary: load().vocabulary,
+                            indianLanguages: load().indianLanguages)
     }
 }

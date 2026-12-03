@@ -30,14 +30,17 @@ public final class OnDeviceTranscription: TranscriptionBackend, @unchecked Senda
     private var whisper: WhisperKit?
     /// Settings' Vocabulary, for Parakeet's acoustic boost (spelling fixes happen for every engine in Processing).
     let vocabulary: Vocabulary
+    /// Sends stretches Parakeet is unsure of, when they're in an Indian language you speak, to Indic-Transcribe-Flex.
+    let indian: IndicRouter
     private var booster: VocabularyBooster?
     private var boosterTried = false
 
     /// `language` (BCP 47; nil = system language) is used when a Meeting has none. `progress` reports model download (0…1).
     /// `choice` is the stored Settings value: a `Model` raw value, `OnDeviceModel.automaticValue`, or nil for the default.
     public init(language: String? = nil, choice: String? = nil, modelsRoot: URL = defaultModelsRoot,
-                progress: (@Sendable (Double) -> Void)? = nil, vocabulary: [String] = []) {
+                progress: (@Sendable (Double) -> Void)? = nil, vocabulary: [String] = [], indianLanguages: [String] = []) {
         self.vocabulary = Vocabulary(vocabulary)
+        self.indian = IndicRouter(languages: indianLanguages)
         self.language = Self.languageCode(language)
         self.choice = choice
         model = .resolve(choice, language: self.language)
@@ -122,7 +125,8 @@ public final class OnDeviceTranscription: TranscriptionBackend, @unchecked Senda
                 VocabularyBooster.apply(await booster.replacements(result.text, tokens: result.tokenTimings ?? [], samples: audio), to: &texts)
                 boosted += zip(segments, texts).map { var s = $0; s.text = $1; return s }
             }
-            let segments = booster == nil ? Self.segments(tokens) : boosted
+            var segments = booster == nil ? Self.segments(tokens) : boosted
+            if indian.isOn { segments = await routeIndian(segments, samples: samples) }
             return await secondOpinion(segments, samples: samples, language: language)
         }
         if whisper == nil {
@@ -139,6 +143,38 @@ public final class OnDeviceTranscription: TranscriptionBackend, @unchecked Senda
             TimedSegment(start: Double($0.words?.first?.start ?? $0.start), end: Double($0.words?.last?.end ?? $0.end),
                          text: $0.text.trimmingCharacters(in: .whitespaces))
         }.filter { !$0.text.isEmpty && Self.isAudible($0, in: samples) }
+    }
+
+    /// Sentences that look like an Indian language to Parakeet (unsure, or mostly not English words), in runs, are
+    /// read again by the Indic model; a run in Telugu or Hindi is replaced by its reading, spread over the run's time.
+    private func routeIndian(_ segments: [TimedSegment], samples: [Float]) async -> [TimedSegment] {
+        var out: [TimedSegment] = [], run: [TimedSegment] = []
+        func flush() async {
+            guard let first = run.first, let last = run.last else { return }
+            defer { run = [] }
+            let from = max(0, Int((first.start - 0.2) * 16_000)), to = min(samples.count, Int((last.end + 0.3) * 16_000))
+            let sureness = run.compactMap(\.confidence).reduce(0, +) / Double(max(1, run.count))
+            if to - from >= 8_000, to - from <= 30 * 16_000,
+               let lines = await indian.route(Array(samples[from..<to]), parakeetConfidence: sureness,
+                                              parakeetText: run.map(\.text).joined(separator: " "), start: first.start, end: last.end) {
+                out += lines
+            } else {
+                out += run
+            }
+        }
+        for segment in segments {
+            let looks = IndicRouter.suspect(segment.text, confidence: segment.confidence ?? 1)
+            // Each sentence is read on its own, so two speakers in two languages never share a reading; only a
+            // fragment under 2 s joins the sentence straight after it (gap under 0.6 s), for context.
+            if looks, let first = run.first, let last = run.last, last.end - first.start < 2, segment.start - last.end < 0.6 {
+                run.append(segment)
+            } else {
+                await flush()
+                if looks { run = [segment] } else { out.append(segment) }
+            }
+        }
+        await flush()
+        return out
     }
 
     /// Lines Parakeet is less sure of than this get a second opinion (about 6–9% of words on real calls).
@@ -166,7 +202,8 @@ public final class OnDeviceTranscription: TranscriptionBackend, @unchecked Senda
         }
         guard let second else { return segments }
         var out = segments
-        for (i, line) in segments.enumerated() where (line.confidence ?? 1) < Self.unsureBelow && line.end - line.start >= 0.5 {
+        for (i, line) in segments.enumerated() where (line.confidence ?? 1) < Self.unsureBelow && line.end - line.start >= 0.5
+            && (line.language ?? "en") == "en" {
             let from = max(0, Int((line.start - 2.5) * 16_000)), to = min(samples.count, Int((line.end + 2.5) * 16_000))
             guard to - from >= 16_000, to - from <= 240_000,
                   let tokens = try? await second.transcribe(Array(samples[from..<to]), source: .system).tokenTimings else { continue }
@@ -270,7 +307,8 @@ extension BackendMakers {
     public static func withOnDevice(progress: (@Sendable (Double) -> Void)? = nil) -> BackendMakers {
         var makers = builtIn
         makers.transcription[.onDevice] = { setup in
-            OnDeviceTranscription(choice: setup.model, progress: progress, vocabulary: setup.vocabulary)
+            OnDeviceTranscription(choice: setup.model, progress: progress, vocabulary: setup.vocabulary,
+                                  indianLanguages: setup.indianLanguages)
         }
         makers.separator = { OnDeviceSpeakers() }
         return makers

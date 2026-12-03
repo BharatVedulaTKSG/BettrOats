@@ -120,6 +120,7 @@ do {
         let source: any CaptureSource = args.contains("--fake-source") ? ToneSource() : LiveCapture(onProblem: log)
         try await recordCommand(source: source, seconds: seconds, language: settings.load().meetingLanguage, options: options)
     case ("mcp", 1): MCPServer(version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "2.x").serve()
+    case ("indic", 2...6): try await indicCommand(Array(args.dropFirst()))
     case ("draft", 2): try await draftCommand(args[1]) // the app's background draft child, during a recording
     case ("bench", 2...6):
         let value = { (flag: String) in args.firstIndex(of: flag).flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } }
