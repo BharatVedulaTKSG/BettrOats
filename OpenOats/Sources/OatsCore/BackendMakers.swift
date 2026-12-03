@@ -8,8 +8,11 @@ public struct BackendSetup<Kind: Sendable>: Sendable {
     public var apiKey: String?
     /// Assumed context size: small for local servers, large for cloud APIs.
     public var contextTokens: Int
+    /// Settings' Vocabulary lines, for backends that can bias recognition toward them.
+    public var vocabulary: [String]
 
-    public init(type: Kind, address: String?, model: String?, apiKey: String?, contextTokens: Int) {
+    public init(type: Kind, address: String?, model: String?, apiKey: String?, contextTokens: Int, vocabulary: [String] = []) {
+        self.vocabulary = vocabulary
         self.type = type
         self.address = address
         self.model = model

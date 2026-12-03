@@ -51,6 +51,8 @@ public struct ProcessingOptions: Sendable {
     public var separator: (any SpeakerSeparator)?
     /// Remembered voices to recognise and learn from; nil = don't use or change them.
     public var voiceBookURL: URL?
+    /// Terms every transcript spells as written (Settings → Notes → Vocabulary).
+    public var vocabulary = Vocabulary([])
 
     public init(transcription: any TranscriptionBackend, notes: (any NotesBackend)? = nil,
                 notesStep: @escaping NotesStep = Processing.defaultNotesStep, notesFolder: URL, keepAudio: Bool = true,
@@ -112,7 +114,11 @@ public enum Processing {
                             audio = cleaned ?? audio
                         }
                         defer { if let cleaned { try? FileManager.default.removeItem(at: cleaned.deletingLastPathComponent()) } }
-                        let segments = try await options.transcription.transcribe(audio, language: status.language)
+                        let segments = try await options.transcription.transcribe(audio, language: status.language).map {
+                            var segment = $0
+                            segment.text = options.vocabulary.apply(segment.text)
+                            return segment
+                        }
                         try folder.writeCheckpoint(track.rawValue, segments)
                     }
                 } catch {

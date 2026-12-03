@@ -28,11 +28,16 @@ public final class OnDeviceTranscription: TranscriptionBackend, @unchecked Senda
     let progress: (@Sendable (Double) -> Void)?
     private var parakeet: AsrManager?
     private var whisper: WhisperKit?
+    /// Settings' Vocabulary, for Parakeet's acoustic boost (spelling fixes happen for every engine in Processing).
+    let vocabulary: Vocabulary
+    private var booster: VocabularyBooster?
+    private var boosterTried = false
 
     /// `language` (BCP 47; nil = system language) is used when a Meeting has none. `progress` reports model download (0…1).
     /// `choice` is the stored Settings value: a `Model` raw value, `OnDeviceModel.automaticValue`, or nil for the default.
     public init(language: String? = nil, choice: String? = nil, modelsRoot: URL = defaultModelsRoot,
-                progress: (@Sendable (Double) -> Void)? = nil) {
+                progress: (@Sendable (Double) -> Void)? = nil, vocabulary: [String] = []) {
+        self.vocabulary = Vocabulary(vocabulary)
         self.language = Self.languageCode(language)
         self.choice = choice
         model = .resolve(choice, language: self.language)
@@ -89,17 +94,31 @@ public final class OnDeviceTranscription: TranscriptionBackend, @unchecked Senda
                 try await asr.loadModels(try await AsrModels.load(from: parakeetDirectory(model), version: version))
                 parakeet = asr
             }
+            if !boosterTried {
+                boosterTried = true
+                booster = try? await VocabularyBooster.load(vocabulary) // without it, spelling fixes still apply
+            }
             // FluidAudio's own long-audio chunking drops stretches of speech, so feed it single-pass pieces.
-            var tokens: [TokenTiming] = []
+            var tokens: [TokenTiming] = [], boosted: [TimedSegment] = []
             for piece in Self.pieces(samples) {
                 let audio = Array(samples[piece]) + [Float](repeating: 0, count: max(0, 16_000 - piece.count))
                 let offset = Double(piece.lowerBound) / TrackAudio.sampleRate
-                tokens += (try await parakeet!.transcribe(audio, source: .system).tokenTimings ?? []).map {
+                let result = try await parakeet!.transcribe(audio, source: .system)
+                let shifted = (result.tokenTimings ?? []).map {
                     TokenTiming(token: $0.token, tokenId: $0.tokenId, startTime: $0.startTime + offset,
                                 endTime: $0.endTime + offset, confidence: $0.confidence)
                 }
+                guard let booster else {
+                    tokens += shifted
+                    continue
+                }
+                // Boosted: segment each piece on its own, then swap in the terms its audio supports.
+                let segments = Self.segments(shifted)
+                var texts = segments.map(\.text)
+                VocabularyBooster.apply(await booster.replacements(result.text, tokens: result.tokenTimings ?? [], samples: audio), to: &texts)
+                boosted += zip(segments, texts).map { TimedSegment(start: $0.start, end: $0.end, text: $1) }
             }
-            return Self.segments(tokens)
+            return booster == nil ? Self.segments(tokens) : boosted
         }
         if whisper == nil {
             whisper = try await WhisperKit(WhisperKitConfig(model: Self.whisperVariant, modelRepo: Self.whisperRepo,
@@ -120,6 +139,8 @@ public final class OnDeviceTranscription: TranscriptionBackend, @unchecked Senda
     public func unload() async {
         await parakeet?.cleanup()
         parakeet = nil
+        booster = nil
+        boosterTried = false
         await whisper?.unloadModels()
         whisper = nil
     }
@@ -183,7 +204,9 @@ extension BackendMakers {
     /// `builtIn` plus the On-device backend, which lives outside OatsCore because of its model packages.
     public static func withOnDevice(progress: (@Sendable (Double) -> Void)? = nil) -> BackendMakers {
         var makers = builtIn
-        makers.transcription[.onDevice] = { setup in OnDeviceTranscription(choice: setup.model, progress: progress) }
+        makers.transcription[.onDevice] = { setup in
+            OnDeviceTranscription(choice: setup.model, progress: progress, vocabulary: setup.vocabulary)
+        }
         makers.separator = { OnDeviceSpeakers() }
         return makers
     }

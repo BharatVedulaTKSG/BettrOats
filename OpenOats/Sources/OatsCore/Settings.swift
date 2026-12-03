@@ -153,12 +153,14 @@ public struct SettingsStore: @unchecked Sendable {
     /// What `ProcessingQueue` and `oats process` run with, from the saved settings.
     public func processingOptions() -> ProcessingOptions {
         let s = load()
-        return ProcessingOptions(
+        var options = ProcessingOptions(
             transcription: transcriptionBackend(s.transcription), notes: notesBackend(s.notes),
-            notesStep: NotesWriter.step(prompt: s.notesPrompt ?? NotesWriter.defaultPrompt, vocabulary: s.vocabulary),
+            notesStep: NotesWriter.step(prompt: s.notesPrompt ?? NotesWriter.defaultPrompt, vocabulary: Vocabulary(s.vocabulary).terms.map(\.text)),
             notesFolder: s.notesFolder, keepAudio: !s.deleteAudioAfterProcessing, removeEcho: s.echoCancellation,
             separator: s.separateSpeakers ? makers.separator?() : nil, voiceBookURL: VoiceBook.defaultURL
         )
+        options.vocabulary = Vocabulary(s.vocabulary)
+        return options
     }
 
     func setup<K>(_ config: BackendConfig<K>, _ presets: [Preset<K>]) -> BackendSetup<K> {
@@ -166,6 +168,6 @@ public struct SettingsStore: @unchecked Sendable {
         let address = config.address ?? preset?.address
         let model = config.model.flatMap { $0.isEmpty ? nil : $0 } ?? preset?.model
         return BackendSetup(type: config.type, address: address, model: model, apiKey: apiKey(for: config),
-                            contextTokens: BackendSetup<K>.contextTokens(address))
+                            contextTokens: BackendSetup<K>.contextTokens(address), vocabulary: load().vocabulary)
     }
 }

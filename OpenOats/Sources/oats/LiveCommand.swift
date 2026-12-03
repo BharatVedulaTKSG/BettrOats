@@ -9,7 +9,8 @@ import OatsOnDevice
 /// With `removeEcho`, the Mic track goes through the echo gate first, so Them heard by the mic isn't shown as You.
 func liveCommand(_ id: String, language: String, choice: String?, fromEnd: Bool = false, removeEcho: Bool = true) async throws {
     guard let folder = meetingStore.folder(id: id) else { throw CLIError("No Meeting \(id).") }
-    let live = try await LiveTranscriber.load(language: (try? folder.readStatus().language) ?? language, choice: choice)
+    let live = try await LiveTranscriber.load(language: (try? folder.readStatus().language) ?? language, choice: choice,
+                                              vocabulary: settings.load().vocabulary)
     defer { Task { await live.unload() } }
     if !FileManager.default.fileExists(atPath: folder.liveLinesURL.path) { // turned back on: keep the earlier lines
         FileManager.default.createFile(atPath: folder.liveLinesURL.path, contents: nil)

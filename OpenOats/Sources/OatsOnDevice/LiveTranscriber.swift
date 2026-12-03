@@ -30,17 +30,21 @@ public final class LiveTranscriber: @unchecked Sendable {
 
     private let vad: VadManager
     private let asr: AsrManager
+    private let vocabulary: Vocabulary
+    private let booster: VocabularyBooster?
     private var tracks: [Track: TrackState] = [.mic: TrackState(), .system: TrackState()]
 
-    private init(vad: VadManager, asr: AsrManager) {
+    private init(vad: VadManager, asr: AsrManager, vocabulary: Vocabulary, booster: VocabularyBooster?) {
         self.vad = vad
         self.asr = asr
+        self.vocabulary = vocabulary
+        self.booster = booster
     }
 
     /// Loads Silero VAD and a Parakeet model, downloading either if missing: the one chosen in Settings, or Parakeet v3
     /// when Automatic or Whisper is chosen (Whisper is too slow to keep up live). Throws for a language Parakeet
     /// doesn't cover.
-    public static func load(language: String?, choice: String? = nil,
+    public static func load(language: String?, choice: String? = nil, vocabulary: [String] = [],
                             modelsRoot: URL = OnDeviceTranscription.defaultModelsRoot) async throws -> LiveTranscriber {
         let code = OnDeviceTranscription(language: language).language
         let chosen = OnDeviceModel.resolve(choice, language: code)
@@ -51,7 +55,8 @@ public final class LiveTranscriber: @unchecked Sendable {
         let vad = try await VadManager(config: .default, modelDirectory: modelsRoot.appendingPathComponent("vad"))
         let asr = AsrManager(config: .default)
         try await asr.loadModels(try await AsrModels.load(from: onDevice.parakeetDirectory(model), version: model.parakeetVersion!))
-        return LiveTranscriber(vad: vad, asr: asr)
+        let terms = Vocabulary(vocabulary)
+        return LiveTranscriber(vad: vad, asr: asr, vocabulary: terms, booster: try? await VocabularyBooster.load(terms))
     }
 
     /// How far into the Meeting a track has been run through the VAD, in seconds.
@@ -140,8 +145,12 @@ public final class LiveTranscriber: @unchecked Sendable {
 
     private func transcribe(_ samples: [Float]) async -> String {
         let audio = samples + [Float](repeating: 0, count: max(0, Self.minimumSamples - samples.count))
-        let text = (try? await asr.transcribe(audio, source: .system).text) ?? ""
-        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let result = try? await asr.transcribe(audio, source: .system) else { return "" }
+        var texts = [result.text]
+        if let booster {
+            VocabularyBooster.apply(await booster.replacements(result.text, tokens: result.tokenTimings ?? [], samples: audio), to: &texts)
+        }
+        return vocabulary.apply(texts[0]).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private func seconds(_ samples: Int) -> TimeInterval { Double(samples) / TrackAudio.sampleRate }
