@@ -1,8 +1,10 @@
+import AVFoundation
 import OatsCapture
 import OatsCore
 import SwiftUI
 
-/// Settings: General, Live, AI, Advanced.
+/// Settings: the everyday choices first (General, Live), then what turns audio into text (Transcription) and what
+/// reads that text afterwards (Notes, Claude). Details live in tooltips, not paragraphs.
 struct SettingsView: View {
     @ObservedObject var model: SettingsModel
 
@@ -10,12 +12,28 @@ struct SettingsView: View {
         TabView {
             GeneralTab(model: model).tabItem { Label("General", systemImage: "gearshape") }
             LiveTab(model: model).tabItem { Label("Live", systemImage: "captions.bubble") }
-            AITab(model: model).tabItem { Label("AI", systemImage: "sparkles") }
-            AdvancedTab(model: model).tabItem { Label("Advanced", systemImage: "slider.horizontal.3") }
+            TranscriptionTab(model: model).tabItem { Label("Transcription", systemImage: "waveform") }
+            NotesTab(model: model).tabItem { Label("Notes", systemImage: "note.text") }
         }
         .accessibilityIdentifier("settings.tabView")
         .frame(width: 560, height: 600)
+        .onAppear(perform: model.refreshPermissions)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in model.refreshPermissions() }
     }
+}
+
+/// Rows appearing and going settle without bounce (critically damped), or simply cut with Reduce Motion.
+private struct SettleAnimation<Value: Equatable>: ViewModifier {
+    let value: Value
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content.animation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 1), value: value)
+    }
+}
+
+extension View {
+    func settles<Value: Equatable>(on value: Value) -> some View { modifier(SettleAnimation(value: value)) }
 }
 
 struct GeneralTab: View {
@@ -23,32 +41,29 @@ struct GeneralTab: View {
 
     var body: some View {
         Form {
-            LabeledContent("Notes folder") {
-                HStack {
-                    Text(model.settings.notesFolder.path(percentEncoded: false)).lineLimit(1).truncationMode(.middle)
-                    Button("Choose…", action: model.chooseNotesFolder)
-                }
-            }
-            Picker("Language", selection: model.language) {
-                Text("System (\(SettingsModel.languageName(OatsCore.Settings().meetingLanguage)))").tag("")
-                ForEach(model.languages, id: \.self) { Text(SettingsModel.languageName($0)).tag($0) }
-            }
-            LabeledContent("Hotkey") {
-                HStack {
-                    Text(model.recordingHotkey ? "Press a shortcut…" : model.hotkey?.label ?? "Off").foregroundStyle(.secondary)
-                    Button(model.recordingHotkey ? "Cancel" : "Change…") {
-                        model.recordingHotkey ? model.endHotkeyRecording() : model.recordHotkey()
+            Section {
+                LabeledContent("Notes folder") {
+                    HStack {
+                        Text(model.settings.notesFolder.path(percentEncoded: false)).lineLimit(1).truncationMode(.middle)
+                            .foregroundStyle(.secondary)
+                        Button("Choose\u{2026}", action: model.chooseNotesFolder)
                     }
-                    if model.hotkey != nil, !model.recordingHotkey { Button("Turn Off") { model.hotkey = nil } }
                 }
-            }
-            Section("Microphone") {
-                Toggle("Remove echo", isOn: $model.settings.echoCancellation)
-                    .help("Leaves out what your mic picks up from your speakers, so the other side isn't transcribed twice.")
-                    .accessibilityIdentifier("settings.echoCancellation")
-                Toggle("Pause while muted in Teams", isOn: $model.settings.followTeamsMute)
-                    .help("Your mic records silence until you unmute in Teams.")
-                    .accessibilityIdentifier("settings.followTeamsMute")
+                Picker("Language", selection: model.language) {
+                    Text("System (\(SettingsModel.languageName(OatsCore.Settings().meetingLanguage)))").tag("")
+                    ForEach(model.languages, id: \.self) { Text(SettingsModel.languageName($0)).tag($0) }
+                }
+                LabeledContent("Hotkey") {
+                    HStack {
+                        Text(model.recordingHotkey ? "Press a shortcut\u{2026}" : model.hotkey?.label ?? "Off").foregroundStyle(.secondary)
+                        Button(model.recordingHotkey ? "Cancel" : "Change\u{2026}") {
+                            model.recordingHotkey ? model.endHotkeyRecording() : model.recordHotkey()
+                        }
+                        if model.hotkey != nil, !model.recordingHotkey { Button("Turn Off") { model.hotkey = nil } }
+                    }
+                }
+                Toggle("Delete audio after transcribing", isOn: $model.settings.deleteAudioAfterProcessing)
+                    .help("Keeps only the Meeting file. Without the audio, a Meeting can't be re-processed.")
             }
             Section("Calls") {
                 Toggle("Ask to record when a call starts", isOn: $model.settings.askToRecordCalls)
@@ -65,63 +80,94 @@ struct GeneralTab: View {
                 Toggle("Title from Calendar", isOn: model.calendarTitles)
                     .help("Otherwise, names the Meeting after the calendar event you were in.")
                     .accessibilityIdentifier("settings.titleFromCalendar")
-                if model.settings.titleFromTeams, !TeamsWindows.allowed {
-                    PermissionRow(title: "Accessibility", url: TeamsWindows.privacySettings)
-                }
-                if model.calendarDenied {
-                    PermissionRow(title: "Calendars", url: CalendarTitles.privacySettings)
-                }
+            }
+            Section("Microphone") {
+                Toggle("Remove echo", isOn: $model.settings.echoCancellation)
+                    .help("Leaves out what your mic picks up from your speakers, so the other side isn't transcribed twice.")
+                    .accessibilityIdentifier("settings.echoCancellation")
+                Toggle("Pause while muted in Teams", isOn: $model.settings.followTeamsMute)
+                    .help("Your mic records silence until you unmute in Teams.")
+                    .accessibilityIdentifier("settings.followTeamsMute")
             }
             Section {
                 Toggle("Separate speakers", isOn: $model.settings.separateSpeakers)
                     .help("After the call, the other side is split into voices on this Mac.")
                     .accessibilityIdentifier("settings.separateSpeakers")
-                Toggle("Names from Teams", isOn: $model.settings.teamsSpeakerNames)
-                    .help("Uses who was in the call and unmuted while each voice spoke.")
-                    .disabled(!model.settings.separateSpeakers)
-                Toggle("Use the speaking ring", isOn: $model.settings.teamsSpeakingRing)
-                    .help("Reads the blue ring around a Teams tile. Nothing is saved.")
-                    .disabled(!model.settings.separateSpeakers || !model.settings.teamsSpeakerNames)
-                if model.settings.teamsSpeakingRing, !TeamsRing.allowed {
-                    PermissionRow(title: "Screen Recording", url: TeamsRing.privacySettings)
-                }
-                LabeledContent("Remembered voices") {
-                    HStack {
-                        Text("\(model.rememberedVoices)").foregroundStyle(.secondary)
-                        Button("Forget All\u{2026}", role: .destructive) { model.forgetVoices() }.disabled(model.rememberedVoices == 0)
+                if model.settings.separateSpeakers {
+                    Toggle("Names from Teams", isOn: $model.settings.teamsSpeakerNames)
+                        .help("Uses who was in the call and unmuted while each voice spoke.")
+                    if model.settings.teamsSpeakerNames {
+                        Toggle("Use the speaking ring", isOn: $model.settings.teamsSpeakingRing)
+                            .help("Reads the blue ring around a Teams tile. Nothing is saved.")
+                    }
+                    LabeledContent("Remembered voices") {
+                        HStack {
+                            Text("\(model.rememberedVoices)").monospacedDigit().foregroundStyle(.secondary)
+                            Button("Forget All\u{2026}", role: .destructive) { model.forgetVoices() }.disabled(model.rememberedVoices == 0)
+                        }
                     }
                 }
             } header: { Text("Speakers") } footer: {
-                Text("Click a name in a Meeting to fix it.").foregroundStyle(.secondary)
+                if model.settings.separateSpeakers { Text("Click a name in a Meeting to fix it.").foregroundStyle(.secondary) }
             }
+            PermissionsSection(model: model)
         }
         .formStyle(.grouped)
-        .onAppear(perform: model.refreshCalendarAccess)
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in model.refreshCalendarAccess() }
+        .settles(on: [model.settings.separateSpeakers, model.settings.teamsSpeakerNames, model.settings.titleFromTeams,
+                      model.accessibility, model.screenRecording])
     }
 }
 
-struct AITab: View {
+/// What macOS lets OpenOats do, live: a tick when allowed, Allow… (to the right pane of System Settings) when not.
+/// Only the permissions a feature that is on needs.
+struct PermissionsSection: View {
+    @ObservedObject var model: SettingsModel
+
+    private var s: OatsCore.Settings { model.settings }
+
+    var body: some View {
+        Section {
+            row("Microphone", "mic", allowed: model.mic == .authorized, url: SettingsModel.microphoneSettings,
+                why: "To record you.", ask: model.mic == .notDetermined)
+            if s.titleFromTeams || s.followTeamsMute || s.separateSpeakers && s.teamsSpeakerNames {
+                row("Accessibility", "accessibility", allowed: model.accessibility, url: TeamsWindows.privacySettings,
+                    why: "To read Teams' window titles, mute button and participants.")
+            }
+            if s.separateSpeakers && s.teamsSpeakerNames && s.teamsSpeakingRing {
+                row("Screen Recording", "rectangle.dashed.badge.record", allowed: model.screenRecording, url: TeamsRing.privacySettings,
+                    why: "To see Teams' speaking ring. Takes effect after OpenOats restarts.")
+            }
+            if model.calendarAllowed || model.calendarDenied {
+                row("Calendars", "calendar", allowed: model.calendarAllowed, url: CalendarTitles.privacySettings,
+                    why: "To name Meetings after calendar events.")
+            }
+        } header: { Text("Permissions") }
+    }
+
+    private func row(_ title: String, _ symbol: String, allowed: Bool, url: URL, why: String, ask: Bool = false) -> some View {
+        LabeledContent {
+            if allowed {
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).accessibilityLabel("Allowed")
+            } else {
+                Button("Allow\u{2026}") {
+                    if ask { model.requestMic() } else { NSWorkspace.shared.open(url) }
+                }
+            }
+        } label: {
+            Label(title, systemImage: symbol)
+        }
+        .help(why)
+    }
+}
+
+struct TranscriptionTab: View {
     @ObservedObject var model: SettingsModel
 
     var body: some View {
         Form {
             BackendSection(
-                title: "Notes", offName: "None", presets: Preset<NotesBackendType>.all,
-                footer: "Cloud services receive the transcript.",
-                choice: model.choice(\.notes, presets: Preset<NotesBackendType>.all, off: .none, custom: .openAICompatible),
-                config: $model.settings.notes, key: model.apiKey(\.notes), status: model.notesTest, test: model.testNotes
-            )
-            .accessibilityIdentifier("settings.notesBackend")
-            if model.settings.notes.type != .none {
-                Section("Vocabulary") {
-                    TextEditor(text: $model.vocabulary).font(.body).frame(height: 80)
-                        .help("Names and terms, one per line, to fix misheard words.")
-                }
-            }
-            BackendSection(
-                title: "Transcription", offName: "On-device", presets: Preset<TranscriptionBackendType>.all,
-                footer: "On-device keeps audio on this Mac.",
+                title: "Service", offName: "On-device", presets: Preset<TranscriptionBackendType>.all,
+                footer: model.settings.transcription.type == .onDevice ? "Audio stays on this Mac." : "Audio is uploaded to this service.",
                 choice: model.choice(\.transcription, presets: Preset<TranscriptionBackendType>.all, off: .onDevice, custom: .openAIStyle),
                 config: $model.settings.transcription, key: model.apiKey(\.transcription), status: model.transcriptionTest,
                 test: model.testTranscription
@@ -130,9 +176,42 @@ struct AITab: View {
             if model.settings.transcription.type == .onDevice {
                 OnDeviceModelSection(model: model)
             }
+        }
+        .formStyle(.grouped)
+        .settles(on: model.settings.transcription.type == .onDevice)
+    }
+}
+
+/// Notes written from the transcript (service, vocabulary, prompt), and Claude reading the Meetings.
+struct NotesTab: View {
+    @ObservedObject var model: SettingsModel
+
+    private var on: Bool { model.settings.notes.type != .none }
+
+    var body: some View {
+        Form {
+            BackendSection(
+                title: "Service", offName: "None", presets: Preset<NotesBackendType>.all,
+                footer: on ? "The transcript is sent to this service." : "Meetings get a transcript only.",
+                choice: model.choice(\.notes, presets: Preset<NotesBackendType>.all, off: .none, custom: .openAICompatible),
+                config: $model.settings.notes, key: model.apiKey(\.notes), status: model.notesTest, test: model.testNotes
+            )
+            .accessibilityIdentifier("settings.notesBackend")
+            if on {
+                Section {
+                    TextEditor(text: $model.vocabulary).font(.body).frame(height: 70)
+                } header: { Text("Vocabulary") } footer: {
+                    Text("Names and terms, one per line.").foregroundStyle(.secondary)
+                }
+                Section {
+                    TextEditor(text: model.notesPrompt).font(.body.monospaced()).frame(minHeight: 160)
+                    Button("Reset to Default") { model.settings.notesPrompt = nil }.disabled(model.settings.notesPrompt == nil)
+                } header: { Text("Prompt") }
+            }
             ClaudeSection(model: model)
         }
         .formStyle(.grouped)
+        .settles(on: on)
     }
 }
 
@@ -176,7 +255,7 @@ struct OnDeviceModelSection: View {
 
 /// One backend slot: off, a Preset (address and model prefilled as placeholders), or a custom server.
 struct BackendSection<Kind: Codable & Sendable & Hashable>: View {
-    let title: String, offName: String, presets: [Preset<Kind>], footer: String
+    let title: String, offName: String, presets: [Preset<Kind>], footer: String?
     @Binding var choice: String
     @Binding var config: BackendConfig<Kind>
     @Binding var key: String
@@ -200,7 +279,9 @@ struct BackendSection<Kind: Codable & Sendable & Hashable>: View {
                     if let status { Text(status).foregroundStyle(.secondary).lineLimit(2) }
                 }
             }
-        } header: { Text(title) } footer: { Text(footer).foregroundStyle(.secondary) }
+        } header: { Text(title) } footer: {
+            if let footer { Text(footer).foregroundStyle(.secondary) }
+        }
     }
 }
 
@@ -228,22 +309,7 @@ struct KeyField: View {
     }
 }
 
-struct AdvancedTab: View {
-    @ObservedObject var model: SettingsModel
-
-    var body: some View {
-        Form {
-            Section("Notes prompt") {
-                TextEditor(text: model.notesPrompt).font(.body.monospaced()).frame(minHeight: 240)
-                Button("Reset to Default") { model.settings.notesPrompt = nil }.disabled(model.settings.notesPrompt == nil)
-            }
-            Toggle("Delete audio after Processing", isOn: $model.settings.deleteAudioAfterProcessing)
-        }
-        .formStyle(.grouped)
-    }
-}
-
-/// Settings → AI → Claude: lets the Claude app and Claude Code read your Meetings through `oats mcp`.
+/// Settings → Notes → Claude: lets the Claude app and Claude Code read your Meetings through `oats mcp`.
 struct ClaudeSection: View {
     @ObservedObject var model: SettingsModel
 
@@ -276,15 +342,3 @@ struct ClaudeSection: View {
     }
 }
 
-/// A permission OpenOats needs, with a button to the place in System Settings that grants it.
-struct PermissionRow: View {
-    let title: String, url: URL
-
-    var body: some View {
-        LabeledContent {
-            Button("Allow\u{2026}") { NSWorkspace.shared.open(url) }
-        } label: {
-            Label("Needs \(title)", systemImage: "exclamationmark.triangle.fill").foregroundStyle(Theme.attention)
-        }
-    }
-}

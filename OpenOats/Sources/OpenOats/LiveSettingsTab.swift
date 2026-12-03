@@ -73,6 +73,7 @@ struct LiveTab: View {
             }
         }
         .formStyle(.grouped)
+        .settles(on: [model.settings.liveTranscript, model.settings.liveDisplay == .subtitles])
     }
 
     private func color(_ path: WritableKeyPath<SubtitleStyle, String>) -> Binding<Color> {

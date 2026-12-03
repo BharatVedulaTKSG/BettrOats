@@ -224,6 +224,21 @@ final class SettingsModel: ObservableObject {
         calendarDenied = CalendarTitles.denied
     }
 
+    // MARK: Permissions
+
+    @Published private(set) var accessibility = TeamsWindows.allowed
+    @Published private(set) var screenRecording = TeamsRing.allowed
+
+    /// Re-reads every permission (on opening Settings and on coming back from System Settings).
+    func refreshPermissions() {
+        mic = AVCaptureDevice.authorizationStatus(for: .audio)
+        accessibility = TeamsWindows.allowed
+        screenRecording = TeamsRing.allowed
+        refreshCalendarAccess()
+    }
+
+    static let microphoneSettings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!
+
     func requestMic() {
         AVCaptureDevice.requestAccess(for: .audio) { _ in
             Task { @MainActor in self.mic = AVCaptureDevice.authorizationStatus(for: .audio) }
