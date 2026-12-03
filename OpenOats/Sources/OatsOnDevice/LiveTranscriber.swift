@@ -14,8 +14,9 @@ public final class LiveTranscriber: @unchecked Sendable {
     static let maximumSamples = 12 * 16_000
     /// Speech kept from before VAD fires, so first syllables aren't clipped.
     static let prerollChunks = 2
-    /// How often an open segment is re-transcribed as a partial, in samples of new speech.
-    static let partialSpacing = 16_000
+    /// How often an open segment is re-transcribed as a partial, in samples of new speech. Parakeet runs at ~50×
+    /// real time, so redoing a 12 s segment every half second costs about a quarter of a second.
+    public var partialSpacing = 8_000
 
     private struct TrackState {
         var vad = VadStreamState.initial()
@@ -106,7 +107,7 @@ public final class LiveTranscriber: @unchecked Sendable {
         }
         state.pending.removeFirst(read)
         if let start = state.speechStart, state.speech.count >= Self.minimumSamples,
-           state.speech.count - state.lastPartialAt >= Self.partialSpacing {
+           state.speech.count - state.lastPartialAt >= partialSpacing {
             state.lastPartialAt = state.speech.count
             let text = await transcribe(state.speech)
             out.append(LiveLine(kind: .partial, track: track, start: seconds(start),

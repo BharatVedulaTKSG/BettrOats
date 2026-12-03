@@ -110,9 +110,9 @@ public struct MeetingFolder: Sendable, Hashable {
             .sorted { ($0.pathExtension == "pcm" ? 0 : 1) < ($1.pathExtension == "pcm" ? 0 : 1) }
     }
 
-    func checkpointURL(_ name: String) -> URL { url.appendingPathComponent("\(name).json") }
+    public func checkpointURL(_ name: String) -> URL { url.appendingPathComponent("\(name).json") }
 
-    func readCheckpoint<T: Decodable>(_ name: String, as type: T.Type) -> T? {
+    public func readCheckpoint<T: Decodable>(_ name: String, as type: T.Type) -> T? {
         guard let data = try? Data(contentsOf: checkpointURL(name)) else { return nil }
         return try? JSONDecoder.oats.decode(T.self, from: data)
     }

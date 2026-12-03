@@ -15,14 +15,35 @@ struct LiveTab: View {
         Form {
             Section {
                 Toggle("Live transcript", isOn: $model.settings.liveTranscript)
-                    .help("Transcribed on this Mac as people speak, 2\u{2013}3 seconds behind. Hidden from screen shares where macOS allows.")
+                    .help("Transcribed on this Mac as people speak, about half a second behind. Hidden from screen shares where macOS allows.")
                     .accessibilityIdentifier("settings.liveTranscript")
                 Picker("Show as", selection: $model.settings.liveDisplay) {
                     Text("Subtitles").tag(LiveDisplay.subtitles)
+                    Text("Notch").tag(LiveDisplay.notch)
                     Text("Window").tag(LiveDisplay.window)
                 }
                 .pickerStyle(.segmented)
                 .disabled(!model.settings.liveTranscript)
+            }
+            if model.settings.liveDisplay == .notch {
+                Section {
+                    NotchPreview(model: model)
+                        .listRowInsets(EdgeInsets())
+                }
+                Section {
+                    Picker("Background", selection: style.notchBackground) {
+                        Text("Black").tag(NotchBackground.black)
+                        Text("Glass").tag(NotchBackground.glass)
+                    }
+                    .pickerStyle(.segmented)
+                    ColorPicker("Text colour", selection: color(\.textColor), supportsOpacity: false)
+                    Toggle("Speaker names", isOn: style.showSpeaker)
+                    Toggle("Blur the older line", isOn: style.blurOlderLines)
+                    LabeledContent("Hide after") {
+                        Slider(value: style.hideAfter, in: 3...30, step: 1)
+                        Text("\(Int(style.wrappedValue.hideAfter)) s").monospacedDigit().frame(width: 44, alignment: .trailing)
+                    }
+                }
             }
             if model.settings.liveDisplay == .subtitles {
                 Section {
@@ -73,7 +94,7 @@ struct LiveTab: View {
             }
         }
         .formStyle(.grouped)
-        .settles(on: [model.settings.liveTranscript, model.settings.liveDisplay == .subtitles])
+        .settles(on: [model.settings.liveTranscript, model.settings.liveDisplay == .subtitles, model.settings.liveDisplay == .notch])
     }
 
     private func color(_ path: WritableKeyPath<SubtitleStyle, String>) -> Binding<Color> {
@@ -82,7 +103,7 @@ struct LiveTab: View {
 }
 
 /// The subtitles over a stand-in desktop, with sample lines, redrawn as the style changes.
-private struct SubtitlePreview: View {
+struct SubtitlePreview: View {
     @ObservedObject var model: SettingsModel
 
     static let sample = [
@@ -101,5 +122,23 @@ private struct SubtitlePreview: View {
                                        startPoint: .topLeading, endPoint: .bottomTrailing))
             .clipped()
             .accessibilityLabel("Subtitle preview")
+    }
+}
+
+/// The notch island over a stand-in desktop, hanging from a stand-in notch.
+private struct NotchPreview: View {
+    @ObservedObject var model: SettingsModel
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            LinearGradient(colors: [Color(red: 0.55, green: 0.66, blue: 0.62), Color(red: 0.84, green: 0.88, blue: 0.80)],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+            NotchView(session: .shared, settings: model, sample: SubtitlePreview.sample, notch: CGSize(width: 190, height: 32))
+                .scaleEffect(0.72, anchor: .top)
+        }
+        .frame(height: 140)
+        .frame(maxWidth: .infinity)
+        .clipped()
+        .accessibilityLabel("Notch preview")
     }
 }

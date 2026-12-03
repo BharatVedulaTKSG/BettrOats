@@ -1,8 +1,14 @@
 import Foundation
 
-/// How the live transcript is shown (ADR 0007): movie-style subtitles over everything, or a window.
+/// How the live transcript is shown (ADR 0007): movie-style subtitles over everything, an island that grows out of
+/// the notch, or a window.
 public enum LiveDisplay: String, Codable, Sendable, CaseIterable {
-    case subtitles, window
+    case subtitles, notch, window
+}
+
+/// The notch island's background: solid black (one with the notch), or black melting into frosted glass.
+public enum NotchBackground: String, Codable, Sendable, CaseIterable {
+    case black, glass
 }
 
 /// The look of the live subtitles, edited in Settings → Live. Colours are `#RRGGBB` hex.
@@ -28,6 +34,8 @@ public struct SubtitleStyle: Codable, Sendable, Equatable {
     public var width = 0.70
     /// Seconds of silence after which the subtitles fade away.
     public var hideAfter = 8.0
+    /// Background of the notch island.
+    public var notchBackground: NotchBackground = .glass
 
     public init() {}
 
@@ -46,13 +54,16 @@ public struct SubtitleStyle: Codable, Sendable, Equatable {
         showSpeaker = try c.decodeIfPresent(Bool.self, forKey: .showSpeaker) ?? d.showSpeaker
         width = try c.decodeIfPresent(Double.self, forKey: .width) ?? d.width
         hideAfter = try c.decodeIfPresent(Double.self, forKey: .hideAfter) ?? d.hideAfter
+        notchBackground = try c.decodeIfPresent(NotchBackground.self, forKey: .notchBackground) ?? d.notchBackground
     }
 
-    /// Blur radius, opacity and scale of a line `age` lines older than the newest: Apple Music lyrics, roughly.
+    /// Blur radius (in points at the subtitle size), opacity and scale of a line `age` lines older than the newest:
+    /// like Apple Music lyrics, the line just said stays readable, and each older one softens faster than the last.
     public func look(age: Int) -> (blur: Double, opacity: Double, scale: Double) {
         guard age > 0 else { return (0, 1, 1) }
         let a = Double(age)
-        return (blurOlderLines ? 1.6 * a : 0, max(0.15, 1 - 0.3 * a), max(0.8, 1 - 0.05 * a))
+        let blur = blurOlderLines ? fontSize / 26 * (0.9 * a + 0.55 * a * a) : 0
+        return (blur, max(0.12, 0.72 * pow(0.6, a - 1)), max(0.9, 1 - 0.025 * a))
     }
 
     /// `#RRGGBB` → components 0…1; nil when it doesn't parse.

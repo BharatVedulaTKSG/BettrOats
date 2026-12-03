@@ -10,6 +10,8 @@ final class SubtitleOverlay {
     static let shared = SubtitleOverlay()
 
     private var panel: NSPanel?
+    /// Which display the panel's content is for.
+    private var mode: LiveDisplay?
     private var watching: Set<AnyCancellable> = []
     private var hoverTimer: Timer?
 
@@ -29,7 +31,7 @@ final class SubtitleOverlay {
 
     private func refresh() {
         let settings = SettingsModel.shared.settings
-        guard LiveSession.shared.running, settings.liveDisplay == .subtitles else {
+        guard LiveSession.shared.running, settings.liveDisplay != .window else {
             panel?.orderOut(nil)
             hoverTimer?.invalidate()
             hoverTimer = nil
@@ -38,7 +40,17 @@ final class SubtitleOverlay {
         }
         let panel = panel ?? makePanel()
         self.panel = panel
-        panel.setFrame(Self.frame(for: settings.subtitleStyle, on: NSScreen.main ?? NSScreen.screens[0]), display: true)
+        let screen = NSScreen.main ?? NSScreen.screens[0]
+        if mode != settings.liveDisplay {
+            mode = settings.liveDisplay
+            panel.contentView = settings.liveDisplay == .notch
+                ? ScrollableHostingView(rootView: AnyView(NotchView(session: .shared, settings: .shared, notch: screen.notchSize)))
+                : ScrollableHostingView(rootView: AnyView(SubtitleView(session: .shared, settings: .shared)))
+        }
+        // Above the menu bar for the notch island, which hangs from the top edge.
+        panel.level = settings.liveDisplay == .notch ? NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1) : .statusBar
+        panel.setFrame(settings.liveDisplay == .notch ? Self.notchFrame(for: settings.subtitleStyle, on: screen)
+                                                       : Self.frame(for: settings.subtitleStyle, on: screen), display: true)
         panel.orderFrontRegardless()
         if hoverTimer == nil {
             hoverTimer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { _ in
@@ -70,8 +82,15 @@ final class SubtitleOverlay {
         panel.sharingType = .none // left out of screen shares where macOS honours it (see ADR 0007)
         panel.isReleasedWhenClosed = false
         panel.becomesKeyOnlyIfNeeded = true
-        panel.contentView = ScrollableHostingView(rootView: SubtitleView(session: .shared, settings: .shared))
         return panel
+    }
+
+    /// Hangs from the top edge, centred on the notch, sized for the open island.
+    static func notchFrame(for style: SubtitleStyle, on screen: NSScreen) -> NSRect {
+        let notch = screen.notchSize
+        let width = NotchView.openWidth(notch: notch) + 40
+        let height = NotchView.openHeight(notch: notch, fontSize: CGFloat(min(style.fontSize, 17))) + 30
+        return NSRect(x: screen.frame.midX - width / 2, y: screen.frame.maxY - height, width: width, height: height)
     }
 
     /// A band across the bottom (or top) of the visible screen, tall enough for the lines at their largest.
@@ -96,15 +115,28 @@ final class SubtitleScroll: ObservableObject {
     var box: CGRect = .zero
     var lastScroll = Date.distantPast
     private var pending: CGFloat = 0
+    private var lastStep = Date.distantPast
 
-    /// Wheel or trackpad movement: up reads earlier lines, down comes back towards live.
-    func scroll(_ delta: CGFloat, precise: Bool, lines: Int) {
-        pending += precise ? delta / 24 : delta
-        let steps = Int(pending)
-        guard steps != 0 else { return }
-        pending -= CGFloat(steps)
-        back = min(max(0, lines - 1), max(0, back + steps))
+    /// Wheel or trackpad movement: up reads earlier lines, down comes back towards live. One gesture moves one line:
+    /// a wheel notch is one step however fast it spins (macOS accelerates its deltas), a trackpad swipe steps once it
+    /// has travelled far enough, and the momentum that keeps a swipe going after the fingers lift is ignored.
+    func scroll(_ delta: CGFloat, precise: Bool, momentum: Bool, lines: Int) {
+        guard !momentum, delta != 0 else { return }
         lastScroll = Date()
+        let step: Int
+        if precise {
+            if pending != 0, (pending > 0) != (delta > 0) { pending = 0 } // changed direction
+            pending += delta
+            guard abs(pending) >= 28 else { return }
+            step = pending > 0 ? 1 : -1
+            pending = 0
+        } else {
+            // A notch can arrive as several events; take one per 90 ms.
+            guard Date().timeIntervalSince(lastStep) > 0.09 else { return }
+            step = delta > 0 ? 1 : -1
+        }
+        lastStep = Date()
+        back = min(max(0, lines - 1), max(0, back + step))
     }
 
     func live() {
@@ -113,11 +145,15 @@ final class SubtitleScroll: ObservableObject {
     }
 }
 
-/// Passes scroll-wheel and trackpad scrolling over the subtitles to `SubtitleScroll`.
-final class ScrollableHostingView: NSHostingView<SubtitleView> {
+/// A hosting view that takes the subtitles' scrolling (so views can find their window).
+protocol ScrollHosting {}
+
+/// Passes scroll-wheel and trackpad scrolling over the subtitles (or the notch island) to `SubtitleScroll`.
+final class ScrollableHostingView<Content: View>: NSHostingView<Content>, ScrollHosting {
     override func scrollWheel(with event: NSEvent) {
         MainActor.assumeIsolated {
-            SubtitleScroll.shared.scroll(event.scrollingDeltaY, precise: event.hasPreciseScrollingDeltas, lines: LiveSession.shared.lines.count)
+            SubtitleScroll.shared.scroll(event.scrollingDeltaY, precise: event.hasPreciseScrollingDeltas,
+                                         momentum: event.momentumPhase != [], lines: LiveSession.shared.lines.count)
         }
     }
 }
@@ -164,6 +200,9 @@ struct SubtitleView: View {
                                                 removal: .opacity))
                 }
             }
+            // The oldest line dissolves into the top edge rather than stopping at a hard line.
+            .mask(LinearGradient(stops: [.init(color: .black.opacity(back > 0 || shown.count < 3 ? 1 : 0.15), location: 0),
+                                         .init(color: .black, location: 0.35)], startPoint: .top, endPoint: .bottom))
             .padding(.horizontal, CGFloat(style.fontSize) * 0.9)
             .padding(.vertical, CGFloat(style.fontSize) * 0.5)
             .background(RoundedRectangle(cornerRadius: CGFloat(style.fontSize) * 0.6, style: .continuous)
@@ -203,7 +242,7 @@ struct SubtitleView: View {
 
 /// SwiftUI's global frame has its origin at the top left; AppKit's window coordinates at the bottom left.
 @MainActor private func flip(_ frame: CGRect, _ geo: GeometryProxy) -> CGRect {
-    guard let height = NSApp.windows.first(where: { $0.contentView is ScrollableHostingView })?.contentView?.bounds.height else { return frame }
+    guard let height = NSApp.windows.first(where: { $0.contentView is any ScrollHosting })?.contentView?.bounds.height else { return frame }
     return CGRect(x: frame.minX, y: height - frame.maxY, width: frame.width, height: frame.height)
 }
 

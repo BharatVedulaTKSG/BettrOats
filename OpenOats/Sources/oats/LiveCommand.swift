@@ -98,7 +98,7 @@ func liveCommand(_ id: String, language: String, choice: String?, fromEnd: Bool 
         release()
         // Stopped: the Recorder wrote its last samples before leaving `recording`, so one more read gets them all.
         if !recording && !gotAudio { break }
-        if recording { try await Task.sleep(for: .milliseconds(500)) }
+        if recording { try await Task.sleep(for: .milliseconds(100)) }
     }
     if let gate { emit(await live.feed(gate.flush(), track: .mic)) }
     emit(await live.flush())

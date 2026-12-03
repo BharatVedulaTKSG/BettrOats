@@ -63,6 +63,7 @@ public final class Recorder: @unchecked Sendable {
     private let onEvent: @Sendable (RecorderEvent) -> Void
     private let queue = DispatchQueue(label: "openoats.recorder", qos: .userInitiated)
     private var timer: DispatchSourceTimer?
+    private var tap: DispatchSourceTimer?
     private var startTime: TimeInterval = 0
     private var writers: [Track: Writer] = [:]
     private var lock: MeetingLock?
@@ -123,6 +124,16 @@ public final class Recorder: @unchecked Sendable {
         timer.setEventHandler { [weak self] in self?.flush() }
         self.timer = timer
         timer.resume()
+        // The live transcript tails the track files: hand them new audio every quarter second (synced to disk, and
+        // the disk checked, on the slower flush above).
+        let tap = DispatchSource.makeTimerSource(queue: queue)
+        tap.schedule(deadline: .now() + Self.tapInterval, repeating: Self.tapInterval)
+        tap.setEventHandler { [weak self] in
+            guard let self, !self.finished else { return }
+            try? self.write(sync: false)
+        }
+        self.tap = tap
+        tap.resume()
         do {
             try source.start { [weak self] chunk in self?.queue.async { self?.append(chunk) } }
         } catch {
@@ -210,11 +221,18 @@ public final class Recorder: @unchecked Sendable {
         }
     }
 
-    /// Appends pending samples to the track files and syncs them to disk.
-    private func write() throws {
-        for (track, var writer) in writers where !writer.pending.isEmpty {
+    /// How often new audio reaches the track files for the live transcript.
+    static let tapInterval: TimeInterval = 0.25
+
+    /// Appends pending samples to the track files, and syncs them to disk unless `sync` is false.
+    private func write(sync: Bool = true) throws {
+        for (track, var writer) in writers {
+            if writer.pending.isEmpty {
+                if sync { try writer.handle.synchronize() }
+                continue
+            }
             try writer.pending.withUnsafeBufferPointer { try writer.handle.write(contentsOf: Data(buffer: $0)) }
-            try writer.handle.synchronize()
+            if sync { try writer.handle.synchronize() }
             writer.written += writer.pending.count
             writer.pending.removeAll(keepingCapacity: true)
             writers[track] = writer
@@ -225,6 +243,7 @@ public final class Recorder: @unchecked Sendable {
         guard !finished else { return }
         finished = true
         timer?.cancel()
+        tap?.cancel()
         defer {
             writers.values.forEach { try? $0.handle.close() }
             lock = nil

@@ -15,6 +15,7 @@ usage: oats transcribe <audio> [<system-audio>] [--language <code>] [--model <on
        oats teams [--all]
        oats echo <meeting-id> [--write]
        oats speakers <meeting-id>
+       oats bench <meeting-id> [--seconds n] [--engine tdt|eou160|eou320|nemotron560|nemotron1120|all]
        oats mcp                       (Model Context Protocol server for Claude, over stdio)
 """
 
@@ -119,6 +120,11 @@ do {
         let source: any CaptureSource = args.contains("--fake-source") ? ToneSource() : LiveCapture(onProblem: log)
         try await recordCommand(source: source, seconds: seconds, language: settings.load().meetingLanguage, options: options)
     case ("mcp", 1): MCPServer(version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "2.x").serve()
+    case ("bench", 2...6):
+        let value = { (flag: String) in args.firstIndex(of: flag).flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } }
+        let engine = value("--engine") ?? "all"
+        try await benchCommand(args[1], seconds: value("--seconds").flatMap(Double.init) ?? 300,
+                               engines: engine == "all" ? ["tdt-old", "tdt", "eou320", "nemotron560"] : engine.split(separator: ",").map(String.init))
     case ("calls", 1): callsCommand()
     case ("teams", 1...2): try teamsCommand(all: args.contains("--all"))
     case ("echo", 2...3): try echoCommand(args[1], write: args.contains("--write"))

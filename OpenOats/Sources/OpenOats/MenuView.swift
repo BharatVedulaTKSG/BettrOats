@@ -29,7 +29,7 @@ struct MenuView: View {
                 HStack(spacing: 10) {
                     ToggleTile(title: "Live Transcript", icon: "captions.bubble.fill",
                                detail: live.paused ? "Paused" : settings.settings.liveTranscript
-                                   ? (settings.settings.liveDisplay == .subtitles ? "Subtitles" : "Window") : "Off",
+                                   ? (settings.settings.liveDisplay == .subtitles ? "Subtitles" : settings.settings.liveDisplay == .notch ? "Notch" : "Window") : "Off",
                                isOn: $settings.settings.liveTranscript)
                         .accessibilityIdentifier("menu.liveTranscript")
                     ToggleTile(title: "Ask to Record", icon: "phone.badge.waveform.fill",
