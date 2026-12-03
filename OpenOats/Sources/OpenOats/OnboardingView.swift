@@ -40,6 +40,8 @@ struct OnboardingView: View {
     @ObservedObject private var app = AppModel.shared
     var finish: () -> Void
     @State private var shown = false
+    @State private var stripShown = false
+    @StateObject private var call = DemoCall()
     @Namespace private var dots
 
     private var step: Step { flow.step }
@@ -58,10 +60,24 @@ struct OnboardingView: View {
                 .frame(width: 600, height: 470, alignment: .top)
                 footer.padding(.top, 28)
             }
+            .offset(y: -24)
             // The whole sheet arrives as a material: out of a slight blur and scale, never from nothing.
             .scaleEffect(shown && !flow.leaving ? 1 : (flow.leaving ? 1.015 : 0.98))
             .blur(radius: shown && !flow.leaving ? 0 : 10)
             .opacity(shown && !flow.leaving ? 1 : 0)
+            // The demo call: who's speaking at the top, the live subtitles at the bottom, as BettrOats shows them.
+            CallStrip(call: call)
+                .opacity(stripShown && !flow.leaving ? 1 : 0)
+                .offset(y: stripShown || Motion.reduced ? 0 : -6)
+                .frame(maxHeight: .infinity, alignment: .top)
+                .padding(.top, Self.insets.top + 18)
+            SubtitleView(session: .shared, settings: model, sample: call.lines, styleOverride: demoStyle)
+                .frame(width: 780, height: 230)
+                .opacity(flow.leaving ? 0 : 1)
+                .frame(maxHeight: .infinity, alignment: .bottom)
+                .padding(.bottom, Self.insets.bottom + 28)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .ignoresSafeArea()
@@ -72,14 +88,42 @@ struct OnboardingView: View {
             model.refreshClaude()
             app.downloadModel()
             withAnimation(Motion.enter.delay(0.08)) { shown = true }
+            withAnimation(.easeOut(duration: 0.4).delay(0.35)) { stripShown = true }
+            call.play(DemoCall.script(for: step, term: firstTerm))
         }
-        .onChange(of: flow.leaving) { if flow.leaving { withAnimation(Motion.exit) { shown = false } } }
+        .onChange(of: flow.step) { call.play(DemoCall.script(for: flow.step, term: firstTerm)) }
+        .onChange(of: flow.leaving) {
+            guard flow.leaving else { return }
+            call.stop()
+            withAnimation(Motion.exit) { shown = false }
+        }
+        .onDisappear { call.stop() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             withAnimation(Motion.settle) {
                 model.refreshPermissions()
                 model.refreshClaude()
             }
         }
+    }
+
+    /// The menu bar above and the Dock below, which stay over the onboarding window; the demo keeps clear of both.
+    static var insets: (top: CGFloat, bottom: CGFloat) {
+        guard let screen = NSScreen.main else { return (37, 0) }
+        return (screen.frame.maxY - screen.visibleFrame.maxY, screen.visibleFrame.minY - screen.frame.minY)
+    }
+
+    /// Your subtitle look, with a background so it reads over the light blur (it often has none over real windows).
+    private var demoStyle: SubtitleStyle {
+        var style = model.settings.subtitleStyle
+        style.backgroundOpacity = max(style.backgroundOpacity, 0.5)
+        style.position = .bottom
+        style.lines = max(2, min(style.lines, 3))
+        return style
+    }
+
+    /// The first Vocabulary term, so the demo asks about one of yours.
+    private var firstTerm: String? {
+        Vocabulary(model.vocabulary.components(separatedBy: "\n")).terms.first?.text
     }
 
     /// Pages nudge the way you're going, through a light blur; the old one leaves faster than the new one arrives.
@@ -511,7 +555,7 @@ private struct VocabularyEditor: View {
                 .strokeBorder(focused ? OatMark.sageBottom : .white.opacity(0.5), lineWidth: focused ? 2 : 1))
             .overlay(alignment: .topLeading) {
                 if text.isEmpty {
-                    Text("Priya Raman\nKubernetes\nKeycloak: key cloak")
+                    Text("Jane Cooper\nKubernetes\nKeycloak: key cloak")
                         .foregroundStyle(.tertiary).padding(.horizontal, 17).padding(.vertical, 12).allowsHitTesting(false)
                 }
             }

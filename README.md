@@ -30,7 +30,7 @@ Everything is transcribed on your Mac. Nothing is uploaded unless you choose a c
   Microsoft Teams: who was in the call, who was unmuted while it spoke, and the speaking ring around their tile.
   Voices you name are remembered, so people are recognised in later calls. Click a name to fix it, everywhere or
   only for some lines.
-- **Teams-aware.** Meetings are titled from Teams ("Weekly Product Sync", "Call with Priya Raman"), and the title
+- **Teams-aware.** Meetings are titled from Teams ("Weekly Product Sync", "Call with Jane Cooper"), and the title
   updates when someone joins. Recording stops when the call ends. Your mic records silence while you're muted in
   Teams.
 - **No echo.** Without headphones, your mic also picks up the other side through your speakers. BettrOats removes

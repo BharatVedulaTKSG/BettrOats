@@ -29,11 +29,15 @@ enum Snapshots {
         OnboardingPanel.shared.show()
         if let panel = OnboardingPanel.shared.window { backdrop.order(.below, relativeTo: panel.windowNumber) }
         OnboardingPanel.shared.flow.consent = true
-        await pause(1.5)
+        await pause(0.5)
         for step in OnboardingView.Step.allCases {
             OnboardingPanel.shared.flow.step = step
-            await pause(1.2)
-            await captureCentre(CGSize(width: 900, height: 760), to: folder.appendingPathComponent("onboarding-\(step).png"))
+            await pause(step == .welcome ? 7.5 : 6.5) // let the demo call get a few lines in
+            if let screen = NSScreen.main {
+                // Below the menu bar: the call strip at the top and the subtitles at the bottom are part of the picture.
+                // Without the menu bar and the Dock, which belong to whoever runs this.
+                await captureArea(screen.visibleFrame, to: folder.appendingPathComponent("onboarding-\(step).png"))
+            }
         }
         OnboardingPanel.shared.finish()
         await pause(1)

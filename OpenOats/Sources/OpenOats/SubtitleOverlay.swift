@@ -125,13 +125,21 @@ final class ScrollableHostingView: NSHostingView<SubtitleView> {
 /// The subtitle lines: the newest at full strength, older ones above it smaller, fainter and progressively blurred,
 /// sliding up as new lines arrive. With `sample` it draws fixed lines (the Settings preview) and never fades out.
 /// Scrolled back, it shows earlier lines sharp, with a Back to Live button.
+/// The speaker colours of the subtitles, shared with the onboarding demo's waveforms.
+enum SubtitleColors {
+    static let you = Color(red: 0.55, green: 0.86, blue: 0.68)
+    static let them = Color(red: 0.62, green: 0.74, blue: 1.0)
+}
+
 struct SubtitleView: View {
     @ObservedObject var session: LiveSession
     @ObservedObject var settings: SettingsModel
     var sample: [LiveLine]?
+    /// A look other than the saved one (the onboarding demo keeps a background so it reads over the blur).
+    var styleOverride: SubtitleStyle?
     @ObservedObject private var scroll = SubtitleScroll.shared
 
-    private var style: SubtitleStyle { settings.settings.subtitleStyle }
+    private var style: SubtitleStyle { styleOverride ?? settings.settings.subtitleStyle }
     private var back: Int { sample == nil ? scroll.back : 0 }
 
     var body: some View {
@@ -227,8 +235,8 @@ private struct SubtitleLine: View {
     }
 
     /// Speaker colours readable on a dark background, in the You (moss) and Them (blue) family.
-    static let you = Color(red: 0.55, green: 0.86, blue: 0.68)
-    static let them = Color(red: 0.62, green: 0.74, blue: 1.0)
+    static let you = SubtitleColors.you
+    static let them = SubtitleColors.them
 }
 
 extension Color {
