@@ -650,6 +650,14 @@ final class OnboardingPanel {
         override var canBecomeMain: Bool { true }
     }
 
+    /// Settings → General → Welcome tour: from the first page again, consent already given.
+    func replay() {
+        flow.step = .welcome
+        flow.forward = true
+        flow.consent = AppModel.shared.onboarded
+        show()
+    }
+
     func show() {
         if let window {
             window.makeKeyAndOrderFront(nil)

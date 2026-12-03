@@ -111,6 +111,16 @@ struct GeneralTab: View {
                 if model.settings.separateSpeakers { Text("Click a name in a Meeting to fix it.").foregroundStyle(.secondary) }
             }
             PermissionsSection(model: model)
+            Section {
+                LabeledContent("Welcome tour") {
+                    Button("Replay") {
+                        // Settings closes first so the tour has the screen to itself.
+                        NSApp.keyWindow?.close()
+                        OnboardingPanel.shared.replay()
+                    }
+                    .accessibilityIdentifier("settings.replayOnboarding")
+                }
+            }
         }
         .formStyle(.grouped)
         .settles(on: [model.settings.separateSpeakers, model.settings.teamsSpeakerNames, model.settings.titleFromTeams,
