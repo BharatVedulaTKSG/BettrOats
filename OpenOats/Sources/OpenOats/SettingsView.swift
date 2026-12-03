@@ -147,6 +147,7 @@ struct AITab: View {
             if model.settings.transcription.type == .onDevice {
                 OnDeviceModelSection(model: model)
             }
+            ClaudeSection(model: model)
         }
         .formStyle(.grouped)
     }
@@ -264,5 +265,41 @@ struct AdvancedTab: View {
             Toggle("Delete audio after Processing", isOn: $model.settings.deleteAudioAfterProcessing)
         }
         .formStyle(.grouped)
+    }
+}
+
+/// Settings → AI → Claude: lets the Claude app and Claude Code read your Meetings through `oats mcp`.
+struct ClaudeSection: View {
+    @ObservedObject var model: SettingsModel
+
+    var body: some View {
+        Section {
+            LabeledContent("Claude app") {
+                HStack {
+                    if model.inClaudeApp { Label("Connected", systemImage: "checkmark.circle.fill").foregroundStyle(.green) }
+                    Button(model.inClaudeApp ? "Remove" : "Install", action: model.toggleClaudeApp)
+                        .disabled(!model.inClaudeApp && !ClaudeConnection.hasDesktop)
+                        .accessibilityIdentifier("settings.claudeApp")
+                }
+            }
+            LabeledContent("Claude Code") {
+                HStack {
+                    if model.claudeBusy { ProgressView().controlSize(.small) }
+                    if model.inClaudeCode { Label("Connected", systemImage: "checkmark.circle.fill").foregroundStyle(.green) }
+                    Button(model.inClaudeCode ? "Remove" : "Install", action: model.toggleClaudeCode)
+                        .disabled(model.claudeBusy || !model.inClaudeCode && ClaudeConnection.claudeCodeCLI() == nil)
+                        .accessibilityIdentifier("settings.claudeCode")
+                }
+            }
+            if let message = model.claudeMessage {
+                Text(message).foregroundStyle(.secondary)
+            }
+        } header: { Text("Claude") } footer: {
+            Text("Lets Claude list, read and search your Meetings, and follow the live transcript of a call, when you ask it to. "
+                + "It reads the files on this Mac; a Meeting reaches Claude's servers only as part of a conversation in which "
+                + "Claude reads it. Try: \u{201C}Summarise my last call\u{201D} or \u{201C}What did we decide about the release this week?\u{201D}")
+                .foregroundStyle(.secondary)
+        }
+        .onAppear(perform: model.refreshClaude)
     }
 }

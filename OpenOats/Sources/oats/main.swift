@@ -15,6 +15,7 @@ usage: oats transcribe <audio> [<system-audio>] [--language <code>] [--model <on
        oats teams [--all]
        oats echo <meeting-id> [--write]
        oats speakers <meeting-id>
+       oats mcp                       (Model Context Protocol server for Claude, over stdio)
 """
 
 /// `OATS_APP_CHILD=1`: run as the app's Processing child. API keys come on stdin (JSON account → key), so it never
@@ -117,6 +118,7 @@ do {
         let seconds = args.firstIndex(of: "--seconds").flatMap { $0 + 1 < args.count ? Double(args[$0 + 1]) : nil }
         let source: any CaptureSource = args.contains("--fake-source") ? ToneSource() : LiveCapture(onProblem: log)
         try await recordCommand(source: source, seconds: seconds, language: settings.load().meetingLanguage, options: options)
+    case ("mcp", 1): MCPServer(version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "2.x").serve()
     case ("calls", 1): callsCommand()
     case ("teams", 1...2): try teamsCommand(all: args.contains("--all"))
     case ("echo", 2...3): try echoCommand(args[1], write: args.contains("--write"))

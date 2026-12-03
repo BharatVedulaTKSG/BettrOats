@@ -45,6 +45,67 @@ final class SettingsModel: ObservableObject {
         rememberedVoices = 0
     }
 
+    // MARK: Claude
+
+    /// The `oats` next to this app: what Claude runs as the OpenOats MCP server.
+    static var oatsCommand: String { Bundle.main.executableURL!.deletingLastPathComponent().appendingPathComponent("oats").path }
+    @Published private(set) var inClaudeApp = ClaudeConnection.isInDesktop(command: SettingsModel.oatsCommand)
+    @Published private(set) var inClaudeCode = ClaudeConnection.isInClaudeCode(command: SettingsModel.oatsCommand)
+    @Published private(set) var claudeBusy = false
+    /// The outcome of the last Install / Remove, shown under the buttons.
+    @Published private(set) var claudeMessage: String?
+
+    func refreshClaude() {
+        inClaudeApp = ClaudeConnection.isInDesktop(command: Self.oatsCommand)
+        inClaudeCode = ClaudeConnection.isInClaudeCode(command: Self.oatsCommand)
+    }
+
+    func toggleClaudeApp() {
+        do {
+            if inClaudeApp {
+                try ClaudeConnection.removeFromDesktop()
+                claudeMessage = "Removed from the Claude app. Quit and reopen Claude to finish."
+            } else {
+                try ClaudeConnection.addToDesktop(command: Self.oatsCommand)
+                claudeMessage = "Added to the Claude app. Quit and reopen Claude, then ask it about your Meetings."
+            }
+        } catch {
+            claudeMessage = error.localizedDescription
+        }
+        refreshClaude()
+    }
+
+    func toggleClaudeCode() {
+        guard let cli = ClaudeConnection.claudeCodeCLI() else {
+            claudeMessage = "Claude Code isn't installed (no claude command found)."
+            return
+        }
+        let arguments = inClaudeCode ? ClaudeConnection.claudeCodeRemoveArguments : ClaudeConnection.claudeCodeAddArguments(command: Self.oatsCommand)
+        let removing = inClaudeCode
+        claudeBusy = true
+        Task {
+            let (status, output) = await Task.detached { () -> (Int32, String) in
+                let process = Process()
+                process.executableURL = cli
+                process.arguments = arguments
+                let pipe = Pipe()
+                process.standardOutput = pipe
+                process.standardError = pipe
+                do { try process.run() } catch { return (-1, error.localizedDescription) }
+                let data = pipe.fileHandleForReading.readDataToEndOfFile()
+                process.waitUntilExit()
+                return (process.terminationStatus, String(decoding: data, as: UTF8.self))
+            }.value
+            claudeBusy = false
+            if status == 0 {
+                claudeMessage = removing ? "Removed from Claude Code." : "Added to Claude Code. New Claude Code sessions can read your Meetings."
+            } else {
+                claudeMessage = "Claude Code said: " + output.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            refreshClaude()
+        }
+    }
+
     /// Parakeet's languages plus common Whisper ones; "" = the system language.
     let languages = ["ar", "bg", "cs", "da", "de", "el", "en", "es", "et", "fa", "fi", "fr", "he", "hi", "hr", "hu", "id", "it", "ja",
                      "ko", "lt", "lv", "ms", "mt", "nl", "pl", "pt", "ro", "ru", "sk", "sl", "sv", "th", "tr", "uk", "ur", "vi", "zh",
