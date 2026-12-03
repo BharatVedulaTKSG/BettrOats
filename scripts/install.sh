@@ -3,7 +3,7 @@
 #
 #   ./scripts/install.sh
 #
-# Needs macOS 26+ and Swift 6.2+ (Xcode, or the Command Line Tools: xcode-select --install).
+# Needs an Apple Silicon Mac with macOS 15+ and Swift 6.2+ (Xcode, or the Command Line Tools: xcode-select --install).
 # Signing: macOS remembers permissions (Microphone, Accessibility, Screen Recording) per signing identity. An ad-hoc
 # signature changes with every build, so you'd allow everything again after each update. This script signs with a
 # local self-signed certificate, "BettrOats Local", created in your login keychain the first time (macOS may ask
@@ -13,7 +13,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 APP="$ROOT/dist/BettrOats.app"
 DEST="/Applications/BettrOats.app"
 
-sw_vers -productVersion | awk -F. '$1 < 26 { print "BettrOats needs macOS 26 or later."; exit 1 }'
+sw_vers -productVersion | awk -F. '$1 < 15 { print "Building BettrOats needs macOS 15 or later (Swift 6.2)."; exit 1 }'
 command -v swift >/dev/null || { echo "Swift not found: install Xcode or run xcode-select --install"; exit 1; }
 
 identity="${SIGN_IDENTITY:-}"
