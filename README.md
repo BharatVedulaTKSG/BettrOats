@@ -57,7 +57,7 @@ Tools: `xcode-select --install`). Some visual effects, like Liquid Glass and the
 Open [Claude Code](https://claude.com/claude-code) in a terminal and paste:
 
 ```text
-Clone https://github.com/BharatVedulaTKSG/OpenOats into ~/BettrOats and run ./scripts/install.sh there.
+Clone https://github.com/BharatVedulaTKSG/BettrOats into ~/BettrOats and run ./scripts/install.sh there.
 If Swift or the Xcode Command Line Tools are missing, tell me how to install them first.
 When BettrOats opens, tell me to follow its setup screens.
 ```
@@ -68,7 +68,7 @@ few minutes.
 ### By hand
 
 ```bash
-git clone https://github.com/BharatVedulaTKSG/OpenOats ~/BettrOats
+git clone https://github.com/BharatVedulaTKSG/BettrOats ~/BettrOats
 ```
 
 ```bash
