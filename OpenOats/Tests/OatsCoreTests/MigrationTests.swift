@@ -4,7 +4,9 @@ import Testing
 
 /// Core-level migration: fixture 1.x defaults and Keychain values → v2 Settings and keys.
 @Suite final class MigrationTests: @unchecked Sendable {
-    let defaults = UserDefaults(suiteName: "oats-migration-\(UUID().uuidString)")!
+    let suite = "oats-migration-\(UUID().uuidString)"
+    lazy var defaults = UserDefaults(suiteName: suite)!
+    deinit { dropSuite(suite, defaults) } // no leftover plist in ~/Library/Preferences
     let secrets = MemorySecrets()
     var store: SettingsStore { SettingsStore(defaults: defaults, secrets: secrets) }
 

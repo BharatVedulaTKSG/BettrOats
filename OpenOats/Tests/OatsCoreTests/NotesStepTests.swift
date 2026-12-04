@@ -134,9 +134,13 @@ let isVocabularyRequest: @Sendable (String) -> Bool = { $0.contains("JSON array"
 /// Settings → backends → Processing (seam 1), with a fake Keychain and fake backend types.
 @Suite final class SettingsTests: @unchecked Sendable {
     let ws = Workspace()
-    let defaults = UserDefaults(suiteName: "oats-tests-\(UUID().uuidString)")!
+    let suite = "oats-tests-\(UUID().uuidString)"
+    lazy var defaults = UserDefaults(suiteName: suite)!
     let secrets = MemorySecrets()
-    deinit { try? FileManager.default.removeItem(at: ws.root) }
+    deinit {
+        try? FileManager.default.removeItem(at: ws.root)
+        dropSuite(suite, defaults)
+    }
 
     /// Fake backend types; `seen` records the setup each was built from.
     func store(notes: ScriptedNotes, seen: SetupLog = SetupLog()) -> SettingsStore {

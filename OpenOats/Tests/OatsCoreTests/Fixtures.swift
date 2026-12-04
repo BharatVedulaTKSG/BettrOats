@@ -102,3 +102,12 @@ let basicTracks: [Track: [TimedSegment]] = [
     .mic: [seg(0, 2, "Hi there, thanks for joining."), seg(6, 8, "Let's start with the roadmap.")],
     .system: [seg(3, 5, "Happy to be here.")],
 ]
+
+/// Removes a throwaway settings suite, plist and all, so test runs leave nothing in ~/Library/Preferences.
+func dropSuite(_ suite: String, _ defaults: UserDefaults) {
+    defaults.removePersistentDomain(forName: suite)
+    defaults.synchronize()
+    let plist = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Preferences/\(suite).plist")
+    try? FileManager.default.removeItem(at: plist)
+}
