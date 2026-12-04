@@ -14,6 +14,7 @@ final class SubtitleOverlay {
     private var mode: LiveDisplay?
     private var watching: Set<AnyCancellable> = []
     private var hoverTimer: Timer?
+    private var pointerMonitor: Any?
 
     /// Follows the live session and the settings from launch on.
     func follow() {
@@ -35,6 +36,9 @@ final class SubtitleOverlay {
             panel?.orderOut(nil)
             hoverTimer?.invalidate()
             hoverTimer = nil
+            if let pointerMonitor { NSEvent.removeMonitor(pointerMonitor) }
+            pointerMonitor = nil
+            SubtitlePointer.shared.location = nil
             SubtitleScroll.shared.live()
             return
         }
@@ -52,8 +56,15 @@ final class SubtitleOverlay {
         panel.setFrame(settings.liveDisplay == .notch ? Self.notchFrame(for: settings.subtitleStyle, on: screen)
                                                        : Self.frame(for: settings.subtitleStyle, on: screen), display: true)
         panel.orderFrontRegardless()
+        // The pointer is followed as it moves: over other apps by a global monitor, over the subtitles by the hosting
+        // view's tracking area. The timer catches subtitles moving under a still pointer and the return to live.
         if hoverTimer == nil {
-            hoverTimer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { _ in
+            hoverTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in
+                MainActor.assumeIsolated { SubtitleOverlay.shared.trackPointer() }
+            }
+        }
+        if pointerMonitor == nil {
+            pointerMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved]) { _ in
                 MainActor.assumeIsolated { SubtitleOverlay.shared.trackPointer() }
             }
         }
@@ -61,13 +72,17 @@ final class SubtitleOverlay {
 
     /// Click-through, except while the pointer is over the subtitles themselves: then they take the scroll wheel (to
     /// read back) and the Back to Live button. Reading back returns to live by itself after a while without scrolling.
-    private func trackPointer() {
+    func trackPointer() {
         guard let panel else { return }
         let scroll = SubtitleScroll.shared
         let box = panel.convertToScreen(scroll.box)
-        let over = !scroll.box.isEmpty && box.insetBy(dx: -6, dy: -6).contains(NSEvent.mouseLocation)
+        let mouse = NSEvent.mouseLocation
+        let over = (scroll.visible || scroll.back > 0) && !scroll.box.isEmpty && box.insetBy(dx: -6, dy: -6).contains(mouse)
         if panel.ignoresMouseEvents == over { panel.ignoresMouseEvents = !over }
         if scroll.hovering != over { scroll.hovering = over }
+        // Where the pointer is in the subtitle box (SwiftUI's top-left origin), for the hole that fades the text under it.
+        let local = over ? CGPoint(x: mouse.x - box.minX, y: box.maxY - mouse.y) : nil
+        if SubtitlePointer.shared.location != local { SubtitlePointer.shared.location = local }
         if scroll.back > 0, !over, Date().timeIntervalSince(scroll.lastScroll) > 20 { scroll.live() }
     }
 
@@ -113,6 +128,8 @@ final class SubtitleScroll: ObservableObject {
     @Published var back = 0
     @Published var hovering = false
     var box: CGRect = .zero
+    /// Whether the subtitles are showing; hidden ones (no new line for a while) let the pointer through.
+    var visible = true
     var lastScroll = Date.distantPast
     private var pending: CGFloat = 0
     private var lastStep = Date.distantPast
@@ -145,11 +162,45 @@ final class SubtitleScroll: ObservableObject {
     }
 }
 
+/// The pointer over the subtitle box, apart from `SubtitleScroll` so following it redraws only the hover hole.
+@MainActor
+final class SubtitlePointer: ObservableObject {
+    static let shared = SubtitlePointer()
+    /// In the subtitle box's coordinates; nil when the pointer is elsewhere.
+    @Published var location: CGPoint? {
+        didSet { if let location { last = location } }
+    }
+    /// Where the hole closes when the pointer leaves.
+    private(set) var last: CGPoint = .zero
+}
+
 /// A hosting view that takes the subtitles' scrolling (so views can find their window).
 protocol ScrollHosting {}
 
 /// Passes scroll-wheel and trackpad scrolling over the subtitles (or the notch island) to `SubtitleScroll`.
 final class ScrollableHostingView<Content: View>: NSHostingView<Content>, ScrollHosting {
+    private var pointerArea: NSTrackingArea?
+
+    /// Mouse moves over the panel, even though it never becomes key, for the hover hole.
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let pointerArea { removeTrackingArea(pointerArea) }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                                  owner: self, userInfo: nil)
+        addTrackingArea(area)
+        pointerArea = area
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        MainActor.assumeIsolated { SubtitleOverlay.shared.trackPointer() }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        MainActor.assumeIsolated { SubtitleOverlay.shared.trackPointer() }
+    }
+
     override func scrollWheel(with event: NSEvent) {
         MainActor.assumeIsolated {
             SubtitleScroll.shared.scroll(event.scrollingDeltaY, precise: event.hasPreciseScrollingDeltas,
@@ -183,7 +234,7 @@ struct SubtitleView: View {
         let end = max(0, all.count - back)
         let shown = Array(all[..<end].suffix(max(1, style.lines)))
         TimelineView(.periodic(from: .now, by: 1)) { context in
-            let fresh = sample != nil || back > 0 || (sample == nil && scroll.hovering)
+            let fresh = sample != nil || back > 0
                 || context.date.timeIntervalSince(session.lastLineAt) < style.hideAfter
             VStack(spacing: CGFloat(style.fontSize) * 0.3) {
                 if back > 0 {
@@ -206,7 +257,7 @@ struct SubtitleView: View {
             .padding(.horizontal, CGFloat(style.fontSize) * 0.9)
             .padding(.vertical, CGFloat(style.fontSize) * 0.5)
             .background(RoundedRectangle(cornerRadius: CGFloat(style.fontSize) * 0.6, style: .continuous)
-                .fill(Color(hex: style.backgroundColor).opacity(max(style.backgroundOpacity, back > 0 || scroll.hovering ? 0.55 : 0))))
+                .fill(Color(hex: style.backgroundColor).opacity(max(style.backgroundOpacity, back > 0 ? 0.55 : 0))))
             .overlay(alignment: style.position == .bottom ? .bottomTrailing : .topTrailing) {
                 if back > 0 {
                     Button { scroll.live() } label: {
@@ -224,11 +275,14 @@ struct SubtitleView: View {
                         .foregroundStyle(Color(hex: style.textColor).opacity(0.6)).padding(8)
                 }
             }
+            // Hovering fades the text under the pointer so what's beneath shows through; scrolling back closes the hole.
+            .mask { HoverHole(radius: max(84, CGFloat(style.fontSize) * 5), open: sample == nil && back == 0) }
             .background(GeometryReader { geo in
                 Color.clear.onAppear { if sample == nil { scroll.box = flip(geo.frame(in: .global), geo) } }
                     .onChange(of: geo.frame(in: .global)) { _, frame in if sample == nil { scroll.box = flip(frame, geo) } }
             })
             .opacity(fresh && !shown.isEmpty ? 1 : 0)
+            .onChange(of: fresh && !shown.isEmpty, initial: true) { _, showing in if sample == nil { scroll.visible = showing } }
             .animation(Theme.reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.55, dampingFraction: 0.86),
                        value: shown.map(\.id))
             .animation(.easeInOut(duration: 0.6), value: fresh)
@@ -237,6 +291,36 @@ struct SubtitleView: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(shown.last.map { "\($0.line.speaker): \($0.line.text)" } ?? "")
+    }
+}
+
+/// A soft hole in the subtitles' mask that follows the pointer: the text under it fades to almost nothing, with a
+/// feathered edge. It grows in from smaller when the pointer arrives and shrinks away where it left.
+private struct HoverHole: View {
+    @ObservedObject private var pointer = SubtitlePointer.shared
+    let radius: CGFloat
+    let open: Bool
+
+    var body: some View {
+        let shown = open && pointer.location != nil
+        ZStack {
+            Rectangle().fill(.black)
+            Circle()
+                .fill(RadialGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.35),
+                                             .init(color: .black.opacity(0), location: 1)],
+                                     center: .center, startRadius: 0, endRadius: radius))
+                .frame(width: radius * 2, height: radius * 2)
+                .scaleEffect(shown ? 1 : 0.4)
+                .opacity(shown ? 0.95 : 0)
+                .position(pointer.location ?? pointer.last)
+                .blendMode(.destinationOut)
+                .animation(Theme.reduceMotion ? nil : .interactiveSpring(response: 0.22, dampingFraction: 0.86),
+                           value: pointer.location ?? pointer.last)
+                .animation(Theme.reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.35, dampingFraction: 0.9),
+                           value: shown)
+        }
+        .compositingGroup()
+        .allowsHitTesting(false)
     }
 }
 
