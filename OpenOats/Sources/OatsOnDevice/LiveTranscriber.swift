@@ -17,6 +17,9 @@ public final class LiveTranscriber: @unchecked Sendable {
     /// How often an open segment is re-transcribed as a partial, in samples of new speech. Parakeet runs at ~50×
     /// real time, so redoing a 12 s segment every half second costs about a quarter of a second.
     public var partialSpacing = 8_000
+    /// Runs the Vocabulary booster on every partial and every sentence, as before 2.5.1 (`oats bench` only). Normally
+    /// it runs once per final line, and only when the line has a word it could change; partials get the spelling fixes.
+    public var boostEverything = false
 
     private struct TrackState {
         var vad = VadStreamState.initial()
@@ -119,7 +122,7 @@ public final class LiveTranscriber: @unchecked Sendable {
            state.speech.count - state.lastPartialAt >= (state.indian == nil ? partialSpacing : 24_000) {
             state.lastPartialAt = state.speech.count
             let text = if let language = state.indian { await indian.transcribe(state.speech, language: language)?.text ?? "" }
-                else { await transcribe(state.speech).text }
+                else { await transcribe(state.speech, boost: boostEverything).text }
             out.append(LiveLine(kind: .partial, track: track, start: seconds(start),
                                 end: seconds(start + state.speech.count), text: text))
         }
@@ -161,12 +164,13 @@ public final class LiveTranscriber: @unchecked Sendable {
     }
 
     /// Parakeet's reading, and how sure it was (the mean over its tokens).
-    private func transcribe(_ samples: [Float]) async -> (text: String, sureness: Double) {
+    private func transcribe(_ samples: [Float], boost: Bool = true) async -> (text: String, sureness: Double) {
         let audio = samples + [Float](repeating: 0, count: max(0, Self.minimumSamples - samples.count))
         guard let result = try? await asr.transcribe(audio, source: .system) else { return ("", 0) }
         var texts = [result.text]
-        if let booster {
-            VocabularyBooster.apply(await booster.replacements(result.text, tokens: result.tokenTimings ?? [], samples: audio), to: &texts)
+        if boost, let booster {
+            VocabularyBooster.apply(await booster.replacements(result.text, tokens: result.tokenTimings ?? [], samples: audio,
+                                                               always: boostEverything), to: &texts)
         }
         let confidences = (result.tokenTimings ?? []).map(\.confidence)
         let sureness = confidences.isEmpty ? 0 : Double(confidences.reduce(0, +)) / Double(confidences.count)

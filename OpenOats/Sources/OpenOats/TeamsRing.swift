@@ -29,8 +29,9 @@ final class TeamsRing {
             }
             guard let target else { return [:] }
             let config = SCStreamConfiguration()
-            config.width = Int(frame.width * 2)
-            config.height = Int(frame.height * 2)
+            // 1 px per point: the ring is several points wide, and a quarter of the pixels to capture and scan.
+            config.width = Int(frame.width)
+            config.height = Int(frame.height)
             config.showsCursor = false
             let image = try await SCScreenshotManager.captureImage(contentFilter: target.filter, configuration: config)
             guard let data = image.dataProvider?.data, let pixels = CFDataGetBytePtr(data) else { return [:] }
@@ -39,7 +40,8 @@ final class TeamsRing {
             for tile in tiles {
                 let rect = CGRect(x: (tile.frame.minX - frame.minX) * scale, y: (tile.frame.minY - frame.minY) * scale,
                                   width: tile.frame.width * scale, height: tile.frame.height * scale)
-                out[tile.name] = Self.blueBorder(pixels, bytesPerRow: image.bytesPerRow, width: image.width, height: image.height, rect: rect)
+                out[tile.name] = Self.blueBorder(pixels, bytesPerRow: image.bytesPerRow, width: image.width, height: image.height,
+                                                 rect: rect, scale: scale)
             }
             return out
         } catch {
@@ -49,7 +51,9 @@ final class TeamsRing {
     }
 
     /// Share of a band around the tile's edge (a few points outside to ~10 inside) that is blue/indigo.
-    static func blueBorder(_ px: UnsafePointer<UInt8>, bytesPerRow: Int, width: Int, height: Int, rect: CGRect) -> Double {
+    /// `scale` is pixels per point; the band is the same in points at any scale.
+    static func blueBorder(_ px: UnsafePointer<UInt8>, bytesPerRow: Int, width: Int, height: Int, rect: CGRect,
+                           scale: CGFloat = 2) -> Double {
         var hit = 0, total = 0
         let x0 = Int(rect.minX), y0 = Int(rect.minY), x1 = Int(rect.maxX), y1 = Int(rect.maxY)
         func check(_ x: Int, _ y: Int) {
@@ -59,9 +63,10 @@ final class TeamsRing {
             total += 1
             if b > 120 && b > g + 25 && b > r + 10 { hit += 1 }
         }
-        for band in -6...22 {
-            for x in stride(from: x0, through: x1, by: 3) { check(x, y0 + band); check(x, y1 - band) }
-            for y in stride(from: y0, through: y1, by: 3) { check(x0 + band, y); check(x1 - band, y) }
+        let step = max(1, Int((1.5 * scale).rounded()))
+        for band in Int((-3 * scale).rounded())...Int((11 * scale).rounded()) {
+            for x in stride(from: x0, through: x1, by: step) { check(x, y0 + band); check(x, y1 - band) }
+            for y in stride(from: y0, through: y1, by: step) { check(x0 + band, y); check(x1 - band, y) }
         }
         return total > 0 ? Double(hit) / Double(total) : 0
     }

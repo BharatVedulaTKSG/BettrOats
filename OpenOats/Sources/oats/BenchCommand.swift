@@ -22,9 +22,12 @@ func benchCommand(_ id: String, seconds: Double, engines: [String]) async throws
         let engine: any LiveEngine
         let slice: Double, poll: Double, buffering: Double
         let loadStart = Date()
-        if name == "tdt" || name == "tdt-old" {
-            let live = try await LiveTranscriber.load(language: "en", choice: nil)
+        if ["tdt", "tdt-old", "tdt-vocab", "tdt-vocab-old"].contains(name) {
+            // The -vocab engines use the Vocabulary from Settings, as the app does; -vocab-old boosts every partial.
+            let vocabulary = name.hasPrefix("tdt-vocab") ? settings.load().vocabulary : []
+            let live = try await LiveTranscriber.load(language: "en", choice: nil, vocabulary: vocabulary)
             if name == "tdt-old" { live.partialSpacing = 16_000 }
+            live.boostEverything = name == "tdt-vocab-old"
             engine = live
             // Today: the recorder flushes every 2 s and the live loop polls every 0.5 s. New: 0.25 s slices, no wait.
             slice = name == "tdt-old" ? 2.0 : 0.25

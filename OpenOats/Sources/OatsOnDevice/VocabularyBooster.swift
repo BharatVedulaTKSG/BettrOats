@@ -37,8 +37,11 @@ public final class VocabularyBooster: @unchecked Sendable {
     }
 
     /// The words to swap in `text` (Parakeet's transcript of `samples`, `tokens` timed from their start).
-    public func replacements(_ text: String, tokens: [TokenTiming], samples: [Float]) async -> [(from: String, to: String)] {
-        guard !tokens.isEmpty, !text.isEmpty,
+    /// A transcript of ordinary words only is returned as it is without running the CTC model: every swap it could
+    /// propose would replace an ordinary word, which the guard below refuses anyway. `always` skips that shortcut
+    /// (`oats bench` uses it to measure the old cost).
+    public func replacements(_ text: String, tokens: [TokenTiming], samples: [Float], always: Bool = false) async -> [(from: String, to: String)] {
+        guard !tokens.isEmpty, !text.isEmpty, always || Self.couldChange(text),
               let spot = try? await spotter.spotKeywordsWithLogProbs(audioSamples: samples, customVocabulary: context),
               !spot.logProbs.isEmpty else { return [] }
         let config = ContextBiasingConstants.rescorerConfig(forVocabSize: context.terms.count)
@@ -50,8 +53,26 @@ public final class VocabularyBooster: @unchecked Sendable {
         return output.replacements.compactMap { r in
             let from = r.originalWord.trimmingCharacters(in: edges), to = (r.replacementWord ?? "").trimmingCharacters(in: edges)
             // Never turn ordinary words into a term ("background noise" is not "NIS"); only what Parakeet got wrong.
-            guard r.shouldReplace, !from.isEmpty, !to.isEmpty, from != to, !Vocabulary.isDictionaryWord(from.lowercased()) else { return nil }
+            guard r.shouldReplace, !from.isEmpty, !to.isEmpty, from != to, !Self.isOrdinary(from) else { return nil }
             return (from, to)
+        }
+    }
+
+    /// Whether `text` has a word the booster may replace: anything but ordinary words.
+    static func couldChange(_ text: String) -> Bool {
+        let edges = CharacterSet.alphanumerics.inverted
+        return text.split(whereSeparator: \.isWhitespace).contains { word in
+            let w = word.trimmingCharacters(in: edges)
+            return !w.isEmpty && !isOrdinary(w)
+        }
+    }
+
+    /// A dictionary word (or several), a contraction of one ("don't", "we're"), or a number: never swapped for a term.
+    static func isOrdinary(_ heard: String) -> Bool {
+        heard.lowercased().split(separator: " ").allSatisfy { word in
+            if word.allSatisfy({ $0.isNumber || $0 == "," || $0 == "." || $0 == "%" }) { return true }
+            let stem = word.split(whereSeparator: { $0 == "'" || $0 == "’" }).first.map(String.init) ?? String(word)
+            return Vocabulary.isDictionaryWord(String(word)) || Vocabulary.isDictionaryWord(stem)
         }
     }
 
