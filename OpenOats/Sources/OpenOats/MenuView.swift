@@ -42,7 +42,11 @@ struct MenuView: View {
             }
             .padding(12)
         }
-        .frame(width: 320)
+        .frame(width: 340)
+        .fixedSize(horizontal: false, vertical: true)
+        // The panel's window keeps the height it first had: after a recording (taller) the idle panel floated in
+        // the middle of it, cut off top and bottom. Fit it to the content after every change, top edge kept.
+        .background(FitWindowToContent())
         .animation(Theme.gentle, value: model.recorder == nil)
         .animation(Theme.gentle, value: model.queue.map(\.id))
         .animation(Theme.gentle, value: model.lowDiskSpace == nil)
@@ -284,6 +288,33 @@ private struct TileButtonStyle: ButtonStyle {
 }
 
 /// Groups glass tiles so they blend as one surface (macOS 26+); a plain container before.
+/// Resizes the hosting window to its content's height whenever SwiftUI lays the view out, keeping its top edge
+/// where it is (just under the menu bar). The menu bar panel otherwise keeps a stale height.
+private struct FitWindowToContent: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { FittingView() }
+    func updateNSView(_ view: NSView, context: Context) { (view as? FittingView)?.fitSoon() }
+
+    final class FittingView: NSView {
+        override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); fitSoon() }
+        override func layout() { super.layout(); fitSoon() }
+
+        func fitSoon() {
+            DispatchQueue.main.async { [weak self] in self?.fit() }
+        }
+
+        private func fit() {
+            guard let window, let content = window.contentView else { return }
+            let height = content.fittingSize.height
+            guard height > 40, abs(content.frame.height - height) > 0.5 else { return }
+            var frame = window.frame
+            let top = frame.maxY
+            frame.size.height = window.frameRect(forContentRect: NSRect(x: 0, y: 0, width: content.frame.width, height: height)).height
+            frame.origin.y = top - frame.height
+            window.setFrame(frame, display: true, animate: false)
+        }
+    }
+}
+
 private struct GlassGroup<Content: View>: View {
     @ViewBuilder let content: Content
 
