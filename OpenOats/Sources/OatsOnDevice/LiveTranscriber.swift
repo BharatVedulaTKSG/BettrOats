@@ -155,7 +155,8 @@ public final class LiveTranscriber: @unchecked Sendable {
         var (text, sureness) = await transcribe(speech)
         // Unsure, or already speaking an Indian language: check which language, and let the Indic model write it.
         if indian.isOn, IndicRouter.suspect(text, confidence: sureness) || state.indian != nil {
-            let indic = await indian.read(speech)
+            indian.known = vocabulary.terms.map(\.text)
+            let indic = await indian.read(speech, parakeetText: text)
             state.indian = indic?.language
             if let indic { text = vocabulary.apply(indic.text) }
         }

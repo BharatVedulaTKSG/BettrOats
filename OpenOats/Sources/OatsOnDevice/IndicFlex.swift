@@ -118,11 +118,25 @@ public final class IndicFlex: @unchecked Sendable {
 
     /// Checks the language and, when it's one of `indian` with at least `minimum` probability, transcribes in it,
     /// encoding the audio once for both.
-    public func readIfIndian(_ samples: [Float], indian: [String], minimum: Double) throws -> Result? {
+    /// Also reads the audio as English (`english`), so the caller can tell Indian words from this model's own,
+    /// sometimes odd, English: English speech gives nearly the same words both times.
+    public func readIfIndian(_ samples: [Float], indian: [String], minimum: Double,
+                             script: Script = .romanised) throws -> (reading: Result, english: Result)? {
         let acoustic = try encode(samples)
         let found = try identify(acoustic, among: ["en"] + indian)
         guard found.language != "en", found.probability >= minimum else { return nil }
-        return try decode(acoustic, language: found.language, script: .mixed)
+        return (try decode(acoustic, language: found.language, script: script), try decode(acoustic, language: "en", script: .native))
+    }
+
+    /// The language check and the reading in each script, for `oats indic --audit`.
+    public func inspect(_ samples: [Float], indian: [String])
+        throws -> (language: String, probability: Double, mixed: String, romanised: String, english: String) {
+        let acoustic = try encode(samples)
+        let found = try identify(acoustic, among: ["en"] + indian)
+        let language = found.language == "en" ? (indian.first ?? "hi") : found.language
+        return (found.language, found.probability, try decode(acoustic, language: language, script: .mixed).text,
+                try decode(acoustic, language: language, script: .romanised).text,
+                try decode(acoustic, language: "en", script: .native).text)
     }
 
     private func identify(_ acoustic: Acoustic, among allowed: [String]) throws -> (language: String, probability: Double) {
@@ -160,10 +174,18 @@ public final class IndicFlex: @unchecked Sendable {
             probabilities.append(probability)
             ids = [next]
         }
-        let text = out.filter { $0 >= tokenizer.special_count && $0 < tokenizer.pieces.count }.map { tokenizer.pieces[$0] }
-            .joined().replacingOccurrences(of: "▁", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = Self.clean(out.filter { $0 >= tokenizer.special_count && $0 < tokenizer.pieces.count }.map { tokenizer.pieces[$0] }
+            .joined().replacingOccurrences(of: "▁", with: " "))
         let confidence = probabilities.isEmpty ? 0 : probabilities.reduce(0, +) / Double(probabilities.count)
         return Result(text: text, language: language, confidence: confidence)
+    }
+
+    /// The model sometimes writes "REDACTED" where its training data had personal details masked; it is never what
+    /// was said, so it goes, with the spaces it leaves.
+    static func clean(_ text: String) -> String {
+        text.replacingOccurrences(of: #"\[?\bREDACTED\b\]?"#, with: " ", options: .regularExpression)
+            .replacingOccurrences(of: #"\s{2,}"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     // MARK: Model steps

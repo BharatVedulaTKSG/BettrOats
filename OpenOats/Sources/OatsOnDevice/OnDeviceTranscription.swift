@@ -41,6 +41,7 @@ public final class OnDeviceTranscription: TranscriptionBackend, @unchecked Senda
                 progress: (@Sendable (Double) -> Void)? = nil, vocabulary: [String] = [], indianLanguages: [String] = []) {
         self.vocabulary = Vocabulary(vocabulary)
         self.indian = IndicRouter(languages: indianLanguages)
+        self.indian.known = self.vocabulary.terms.map(\.text)
         self.language = Self.languageCode(language)
         self.choice = choice
         model = .resolve(choice, language: self.language)
