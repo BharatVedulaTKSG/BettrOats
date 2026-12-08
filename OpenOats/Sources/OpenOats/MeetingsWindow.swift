@@ -34,10 +34,10 @@ struct MeetingsWindow: View {
         }
         .onReceive(model.objectWillChange) { DispatchQueue.main.async { refresh() } }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in refresh() }
-        .confirmationDialog("Delete this Meeting?", isPresented: Binding { deleting != nil } set: { if !$0 { deleting = nil } }) {
-            Button("Delete", role: .destructive) { if let entry = deleting { perform { try model.store.delete(entry) } } }
+        .confirmationDialog("Move this Meeting to the Trash?", isPresented: Binding { deleting != nil } set: { if !$0 { deleting = nil } }) {
+            Button("Move to Trash", role: .destructive) { if let entry = deleting { perform { try model.store.trash(entry) } } }
         } message: {
-            Text("The Meeting file and its audio are deleted.")
+            Text("The Meeting file and its audio go to the Trash. Restore it from Recently Deleted until the Trash is emptied.")
         }
         .alert(problem ?? "", isPresented: Binding { problem != nil } set: { if !$0 { problem = nil } }) {}
     }
@@ -86,6 +86,7 @@ struct MeetingsWindow: View {
                     Text("Your Meetings will appear here.").font(Theme.meta).foregroundStyle(Theme.ink3).padding(Theme.s5)
                 }
             }
+            RecentlyDeletedNote(store: model.store, version: entries.count) { refresh() }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("meetings.list")
@@ -157,7 +158,7 @@ struct MeetingsWindow: View {
         if case .needsAttention = entry.state { Button("Retry") { retry(entry) } }
         Button("Re-process") { perform { try model.reprocess(entry) } }.disabled(entry.folder == nil || audio.isEmpty || busy)
         Divider()
-        Button("Delete…", role: .destructive) { deleting = entry }.disabled(busy)
+        Button("Move to Trash…", role: .destructive) { deleting = entry }.disabled(busy)
     }
 
     private func beginRename(_ entry: MeetingEntry) {
@@ -310,6 +311,9 @@ struct MeetingDetail<Actions: View>: View {
     @State private var query = ""
     @State private var showsSpeakers = false
     @State private var showsSpeakersFromToolbar = false
+    /// Lines chosen for removal; nil when not choosing.
+    @State private var chosenLines: Set<Int>?
+    @State private var confirmingRemoval = false
     /// In a narrow window the two panes take turns.
     @State private var pane = Pane.transcript
     @FocusState private var titleFocused: Bool
@@ -393,17 +397,37 @@ struct MeetingDetail<Actions: View>: View {
 
     private func transcript(_ file: LoadedMeeting) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline) {
-                eyebrow("Transcript")
-                Spacer()
-                Text("\(file.turns.count) lines").font(Theme.meta).monospacedDigit().foregroundStyle(Theme.ink3)
+            Group {
+                if let chosen = chosenLines {
+                    LineSelectionBar(count: chosen.count, remove: { confirmingRemoval = true }, done: { withAnimation(Theme.gentle) { chosenLines = nil } })
+                        .transition(.opacity)
+                } else {
+                    HStack(alignment: .firstTextBaseline) {
+                        eyebrow("Transcript")
+                        Spacer()
+                        Text("\(file.turns.count) lines").font(Theme.meta).monospacedDigit().foregroundStyle(Theme.ink3)
+                        if canRemoveLines, !file.turns.isEmpty {
+                            Button("Select") { withAnimation(Theme.gentle) { chosenLines = [] } }
+                                .buttonStyle(.plain).font(Theme.meta.weight(.medium)).foregroundStyle(Theme.accent)
+                                .help("Choose lines to remove from this Meeting")
+                        }
+                    }
+                }
             }
             .frame(maxWidth: Theme.measure).padding(.horizontal, Theme.s6)
+            .sheet(isPresented: $confirmingRemoval) {
+                RemoveLinesSheet(count: chosenLines?.count ?? 0, hasAudio: !entry.audioFiles.isEmpty) { silence in
+                    confirmingRemoval = false
+                    removeChosenLines(file, silence: silence)
+                } cancel: { confirmingRemoval = false }
+            }
             ScrollViewReader { proxy in
                 ScrollView {
                     TranscriptPane(turns: file.turns, tints: file.tints, query: searching ? query : "", menu: speakerMenu,
                                    current: player.current(in: file.turns),
-                                   play: player.ready ? { turn in player.play(from: turn.seconds) } : nil)
+                                   play: player.ready ? { turn in player.play(from: turn.seconds) } : nil,
+                                   selection: chosenLines == nil ? nil : Binding { chosenLines ?? [] } set: { chosenLines = $0 },
+                                   startSelecting: canRemoveLines ? { turn in withAnimation(Theme.gentle) { chosenLines = [turn.id] } } : nil)
                         .frame(maxWidth: Theme.measure, alignment: .leading)
                         .padding(.horizontal, Theme.s6).padding(.bottom, Theme.s8)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -456,6 +480,23 @@ struct MeetingDetail<Actions: View>: View {
                 Notifier.post("Couldn't relabel \(old)", error.localizedDescription)
             }
         }
+    }
+
+    private var canRemoveLines: Bool { entry.state == .done && entry.folder != nil && !entry.isBusy }
+
+    /// Takes the chosen lines out of the Meeting (and, with `silence`, out of its audio), then reloads it.
+    private func removeChosenLines(_ file: LoadedMeeting, silence: Bool) {
+        guard let folder = entry.folder, let chosen = chosenLines else { return }
+        let lines = file.turns.filter { chosen.contains($0.id) }.map { TranscriptLine(time: $0.time, speaker: $0.speaker, text: $0.text) }
+        player.stop()
+        do {
+            try Processing.removeLines(folder, lines, silenceAudio: silence)
+        } catch {
+            Notifier.post("Couldn't remove the lines", error.localizedDescription)
+        }
+        withAnimation(Theme.gentle) { chosenLines = nil }
+        fileVersion += 1
+        Task { await player.load(entry.folder) }
     }
 
     // MARK: Header

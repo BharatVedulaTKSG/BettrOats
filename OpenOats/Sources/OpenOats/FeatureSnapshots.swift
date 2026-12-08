@@ -29,11 +29,45 @@ enum FeatureSnapshots {
                 .buttonStyle(QuietButtonStyle()).frame(width: 240))),
             ("after-meeting", AnyView(AfterMeetingBar(file: demoFile, date: .now, duration: 1800, tasks: 2).frame(width: 420))),
             ("after-meeting-narrow", AnyView(AfterMeetingBar(file: demoFile, date: .now, duration: 1800, tasks: 2).frame(width: 300))),
+            ("transcript-select", AnyView(transcriptSelecting.frame(width: 560))),
+            ("remove-lines", AnyView(RemoveLinesSheet(count: 2, hasAudio: true, remove: { _ in }, cancel: {}))),
         ]
     }
 
+    static var demoMeeting: LoadedMeeting? {
+        demoFile.flatMap { try? String(contentsOf: $0, encoding: .utf8) }.map(LoadedMeeting.init)
+    }
+
+    @ViewBuilder static var transcriptSelecting: some View {
+        if let meeting = demoMeeting {
+            VStack(alignment: .leading) {
+                LineSelectionBar(count: 2, remove: {}, done: {})
+                TranscriptPane(turns: Array(meeting.turns.prefix(5)), tints: meeting.tints, query: "", menu: nil,
+                               selection: .constant([2, 3]), startSelecting: { _ in })
+            }
+        }
+    }
+
+    /// Deletes the oldest demo Meeting into a stand-in Trash inside the demo folder (never the real Trash).
+    static func trashOldest(_ folder: URL) async {
+        guard let store = demoStore, let window = mainWindow,
+              let entry = store.entries(notesFolder: AppModel.shared.settings.load().notesFolder).last else { return }
+        let trash = store.root.deletingLastPathComponent().appendingPathComponent("Trash")
+        _ = try? store.trash(entry) { url in
+            try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: true)
+            let to = trash.appendingPathComponent(url.lastPathComponent)
+            try FileManager.default.moveItem(at: url, to: to)
+            return to
+        }
+        AppModel.shared.objectWillChange.send()
+        await pause(1.5)
+        draw(window, to: folder.appendingPathComponent("features-recently-deleted.png"))
+        await render(AnyView(RecentlyDeletedNote(store: store, version: 0, restored: {}, open: true).frame(width: 296)),
+                     to: folder.appendingPathComponent("features-recently-deleted-open.png"))
+    }
+
     /// Steps that drive the main window (select a person, open a prep note…) and photograph it.
-    static var steps: [(URL) async -> Void] { [] }
+    static var steps: [(URL) async -> Void] { [trashOldest] }
 
     static var mainWindow: NSWindow? {
         NSApp.windows.first { $0.isVisible && $0.identifier?.rawValue.hasPrefix(AppActions.mainWindowID) == true }
