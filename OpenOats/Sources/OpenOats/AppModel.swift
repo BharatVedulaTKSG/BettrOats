@@ -263,6 +263,12 @@ final class AppModel: ObservableObject {
         recorder.setMicMuted(muted)
     }
 
+    /// Unmutes you in the Teams call (the menu bar panel's mic button); the Mic track follows on the next read.
+    func unmuteInTeams() {
+        guard mutedInCall, teamsMute.press() else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { AppModel.shared.followTeamsMute() }
+    }
+
     private func stopTitles() {
         titleTimer?.invalidate()
         titleTimer = nil

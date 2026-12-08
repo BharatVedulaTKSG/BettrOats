@@ -3,21 +3,24 @@ import OatsCore
 import SwiftUI
 
 /// `BETTROATS_SNAPSHOTS_ONLY=menu`: the menu bar panel in every state, drawn offscreen in light and dark, with demo
-/// data (the Meetings come from `OATS_MEETINGS_DIR`). Glass can't be drawn offscreen, so tiles and buttons draw solid,
-/// as with Reduce Transparency; layout, type and colour are exact.
+/// data (the Meetings come from `OATS_MEETINGS_DIR`). The panel's own glass is the window's, so here it stands on the
+/// window background; everything inside draws as on screen.
 @MainActor
 enum MenuSnapshots {
     static func run(into folder: URL) async {
         let model = AppModel.shared
         let entries = model.store.entries(notesFolder: model.settings.load().notesFolder)
         let attention = entries.filter { if case .needsAttention = $0.state { true } else { false } }
-        let recent = Array(entries.filter { $0.state == .done || $0.state == .interrupted }.prefix(4))
+        let recent = MenuPanel.recent(entries)
         let hotkey = "⌃⌥⌘R"
         let levels: (Track) -> Float = { $0 == .mic ? 0.42 : 0.18 }
         let recording = MenuPanel.State.Recording(title: "Weekly Product Sync with Jane Cooper",
                                                   startedAt: Date().addingTimeInterval(-1427), level: levels)
 
-        let idle = MenuPanel.State(hotkey: hotkey, attention: attention, recent: recent)
+        let next = CalendarEvent(title: "Keycloak Rollout Check-in", start: Date().addingTimeInterval(11 * 60 + 30),
+                                 end: Date().addingTimeInterval(41 * 60), withOthers: true, id: "demo-next",
+                                 callLink: URL(string: "https://teams.microsoft.com/l/meetup-join/demo"))
+        let idle = MenuPanel.State(hotkey: hotkey, attention: attention, recent: recent, upNext: next)
         let call = MenuPanel.State(callName: "Teams", hotkey: hotkey, recent: recent)
         let live = MenuPanel.State(hotkey: hotkey, recording: recording, live: .init(running: true))
         var alerts = MenuPanel.State(hotkey: hotkey, live: .init(paused: true, problem: "The live transcript stopped: the model didn't load."))
@@ -38,7 +41,7 @@ enum MenuSnapshots {
         for (name, state, liveOn) in states {
             for (scheme, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
                 let panel = MenuPanel(state: state, actions: .none, visible: true,
-                                      liveTranscript: .constant(liveOn), liveDisplay: .constant(.subtitles), askToRecord: .constant(true))
+                                      liveTranscript: .constant(liveOn), liveDisplay: .constant(.subtitles))
                 await draw(panel, appearance: appearance, to: folder.appendingPathComponent("menu-\(name)-\(scheme).png"))
             }
         }
@@ -47,7 +50,7 @@ enum MenuSnapshots {
     }
 
     private static func draw(_ panel: some View, appearance: NSAppearance.Name, to url: URL) async {
-        let root = panel.environment(\.solidGlass, true).background(Color(nsColor: .windowBackgroundColor))
+        let root = panel.background(Color(nsColor: .windowBackgroundColor))
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 340, height: 400), styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: appearance)

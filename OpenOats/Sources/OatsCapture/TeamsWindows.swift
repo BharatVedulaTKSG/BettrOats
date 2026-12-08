@@ -78,6 +78,13 @@ public final class TeamsMute: @unchecked Sendable {
 
     public func reset() { button = nil }
 
+    /// Presses the call window's mic button, as clicking it would (mute ↔ unmute). false when there's no button.
+    @discardableResult public func press() -> Bool {
+        guard let button = button ?? find() else { return false }
+        self.button = button
+        return AXUIElementPerformAction(button, kAXPressAction as CFString) == .success
+    }
+
     static func state(of button: AXUIElement) -> Bool? {
         let label = [kAXDescriptionAttribute, kAXTitleAttribute].compactMap { TeamsWindows.string(button, $0) }.first { !$0.isEmpty }
         guard let label = label?.lowercased() else { return nil }
