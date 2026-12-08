@@ -34,7 +34,8 @@ let package = Package(
         .executableTarget(
             name: "OpenOats",
             dependencies: ["OatsCore", "OatsCapture", .product(name: "Sparkle", package: "Sparkle")],
-            exclude: ["Info.plist", "OpenOats.entitlements", "Assets"]
+            exclude: ["Info.plist", "OpenOats.entitlements", "Assets"],
+            resources: [.copy("WhatsNew")]
         ),
         .testTarget(name: "OatsCoreTests", dependencies: ["OatsCore"]),
         .testTarget(name: "OatsCaptureTests", dependencies: ["OatsCapture", "OatsObjC"]),

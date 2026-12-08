@@ -31,7 +31,26 @@ struct OpenOatsApp: App {
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 560, height: 640)
         .defaultPosition(.topTrailing)
+        Window("About BettrOats", id: AboutView.windowID) {
+            AboutView()
+        }
+        .windowStyle(.hiddenTitleBar)
+        .windowResizability(.contentMinSize)
+        .defaultSize(width: 520, height: 680)
+        .defaultPosition(.center)
+        Window("What's New", id: WhatsNewView.windowID) {
+            WhatsNewView()
+        }
+        .windowStyle(.hiddenTitleBar)
+        .windowResizability(.contentSize)
+        .defaultPosition(.center)
         Settings { SettingsView(model: .shared) }
+            .commands {
+                CommandGroup(replacing: .appInfo) {
+                    Button("About BettrOats") { AppActions.openAbout() }
+                    Button("What's New in BettrOats") { AppActions.openWhatsNew() }
+                }
+            }
     }
 }
 
@@ -42,6 +61,8 @@ enum AppActions {
     static var openMainWindow: () -> Void = {}
     static var openSettings: () -> Void = {}
     static var openLiveWindow: () -> Void = {}
+    static var openAbout: () -> Void = {}
+    static var openWhatsNew: () -> Void = {}
 }
 
 /// The status item icon. Its environment is the first one SwiftUI builds, so it captures the window actions.
@@ -62,6 +83,14 @@ struct MenuBarLabel: View {
                     Dock.show()
                     openWindow(id: LiveSession.windowID)
                 }
+                AppActions.openAbout = { [openWindow] in
+                    Dock.show()
+                    openWindow(id: AboutView.windowID)
+                }
+                AppActions.openWhatsNew = { [openWindow] in
+                    Dock.show()
+                    openWindow(id: WhatsNewView.windowID)
+                }
                 AppActions.openSettings = { [openSettings] in
                     Dock.show()
                     openSettings()
@@ -69,6 +98,8 @@ struct MenuBarLabel: View {
                 if !AppModel.shared.onboarded {
                     Dock.show()
                     OnboardingPanel.shared.show()
+                } else if Snapshots.folder == nil {
+                    WhatsNew.showIfNew()
                 }
             }
     }

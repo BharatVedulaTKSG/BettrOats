@@ -9,6 +9,9 @@ import SwiftUI
 @MainActor
 enum Snapshots {
     static var folder: URL? { ProcessInfo.processInfo.environment["BETTROATS_SNAPSHOTS"].map { URL(fileURLWithPath: $0) } }
+    /// For pictures of a Meeting mid-use: the player at this second, the find field holding this text.
+    static var seek: TimeInterval? { folder == nil ? nil : ProcessInfo.processInfo.environment["BETTROATS_SNAPSHOT_SEEK"].flatMap(Double.init) }
+    static var find: String? { folder == nil ? nil : ProcessInfo.processInfo.environment["BETTROATS_SNAPSHOT_FIND"] }
 
     static func runIfAsked() {
         guard let folder else { return }
@@ -22,6 +25,27 @@ enum Snapshots {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         // `BETTROATS_SNAPSHOTS_ONLY=meetings`: just the Meetings window, drawn offscreen (no permission needed), wide
         // and narrow. For checking a layout change; the README pictures still come from the screen.
+        // `BETTROATS_SNAPSHOTS_ONLY=about`: About and each page of What's New, drawn offscreen.
+        if ProcessInfo.processInfo.environment["BETTROATS_SNAPSHOTS_ONLY"] == "about" {
+            let about = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 520, height: 1400), styleMask: [.titled], backing: .buffered, defer: false)
+            about.isReleasedWhenClosed = false
+            about.contentView = NSHostingView(rootView: AboutView().frame(width: 520, height: 1400))
+            about.orderFront(nil)
+            await pause(1.5)
+            draw(about, to: folder.appendingPathComponent("about.png"))
+            about.close()
+            for page in WhatsNewView.pages.indices {
+                let tour = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 900, height: 640), styleMask: [.titled], backing: .buffered, defer: false)
+                tour.isReleasedWhenClosed = false
+                tour.appearance = NSAppearance(named: .darkAqua)
+                tour.contentView = NSHostingView(rootView: WhatsNewView(page: page))
+                tour.orderFront(nil)
+                await pause(1.2)
+                draw(tour, to: folder.appendingPathComponent("whats-new-\(page).png"))
+                tour.close()
+            }
+            return
+        }
         if ProcessInfo.processInfo.environment["BETTROATS_SNAPSHOTS_ONLY"] == "meetings" {
             AppActions.openMainWindow()
             await pause(2)
