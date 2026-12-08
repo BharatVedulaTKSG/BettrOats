@@ -332,6 +332,31 @@ public enum Processing {
     }
 
     /// Rewrites the Meeting file's lines; an unedited file stays recognised as unedited.
+    /// The user's own Notes, typed in the window. Kept beside the checkpoints (re-processing leaves it), so a
+    /// re-processed Meeting file keeps them in place of the generated Notes.
+    static let editedNotes = "edited-notes"
+
+    /// Replaces the Notes of the Meeting file (everything between its title and `## Transcript`) with `markdown`.
+    public static func saveNotes(_ folder: MeetingFolder, _ markdown: String) throws {
+        let lock = try folder.lock()
+        defer { withExtendedLifetime(lock) {} }
+        let notes = markdown.trimmingCharacters(in: .whitespacesAndNewlines)
+        try folder.writeCheckpoint(editedNotes, notes)
+        try editMeetingFile(folder) { lines in
+            guard let title = lines.firstIndex(where: { $0.hasPrefix("# ") }) else { return }
+            let end = lines[(title + 1)...].firstIndex(of: "## Transcript") ?? lines.endIndex
+            lines.replaceSubrange((title + 1)..<end, with: notes.isEmpty ? [""] : ["", notes, ""])
+        }
+    }
+
+    /// The Notes of a Meeting file: what lies between its title and `## Transcript`.
+    public static func notes(ofMeetingFile markdown: String) -> String {
+        let lines = Frontmatter.body(markdown).components(separatedBy: "\n")
+        guard let title = lines.firstIndex(where: { $0.hasPrefix("# ") }) else { return "" }
+        let end = lines[(title + 1)...].firstIndex(of: "## Transcript") ?? lines.endIndex
+        return lines[(title + 1)..<end].joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     static func editMeetingFile(_ folder: MeetingFolder, _ change: (inout [String]) -> Void) throws {
         guard let path = try folder.readStatus().meetingFile, let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else { return }
         var lines = String(decoding: data, as: UTF8.self).components(separatedBy: "\n")
@@ -383,10 +408,11 @@ public enum Processing {
         let status = try folder.readStatus()
         let notes = folder.readCheckpoint("notes", as: Notes.self)
         let title = status.title ?? notes?.title
+        let written = folder.readCheckpoint(editedNotes, as: String.self) ?? notes?.markdown
         let content = MeetingFileWriter.Content(
             meetingID: folder.id, title: title, startedAt: status.startedAt, duration: status.length ?? 60,
             language: status.language, engine: status.transcriptionBackend, interrupted: status.interrupted,
-            notes: notes?.markdown, turns: notes?.turns ?? turns, defaultSpeaker: folder.isMixed ? "Speaker" : "You"
+            notes: written, turns: notes?.turns ?? turns, defaultSpeaker: folder.isMixed ? "Speaker" : "You"
         )
         let data = Data(MeetingFileWriter.markdown(content).utf8)
         let fm = FileManager.default

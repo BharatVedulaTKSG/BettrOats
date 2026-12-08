@@ -74,6 +74,24 @@ struct FakeSeparator: SpeakerSeparator {
         #expect(status.meetingFileHash == MeetingFileWriter.hash(Data(file.utf8)))
     }
 
+    @Test func notesTypedInTheWindowSurviveReprocessing() async throws {
+        let folder = try ws.recordedMeeting(seconds: 12)
+        _ = try await Processing.run(folder, options: options(FakeSeparator(separation: separation)))
+        try Processing.saveNotes(folder, "- Ship Friday\n- Ben owns the release notes")
+        var file = try ws.onlyMeetingFile()
+        #expect(Processing.notes(ofMeetingFile: file) == "- Ship Friday\n- Ben owns the release notes")
+        #expect(file.contains("[00:00:06] **Speaker 2:** I'll take the release notes."))
+        #expect(try folder.readStatus().meetingFileHash == MeetingFileWriter.hash(Data(file.utf8)))
+
+        try Processing.prepareReprocess(folder)
+        _ = try await Processing.run(folder, options: options(FakeSeparator(separation: separation)))
+        file = try ws.onlyMeetingFile()
+        #expect(Processing.notes(ofMeetingFile: file) == "- Ship Friday\n- Ben owns the release notes")
+
+        try Processing.saveNotes(folder, "")
+        #expect(Processing.notes(ofMeetingFile: try ws.onlyMeetingFile()).isEmpty)
+    }
+
     @Test func aFailedSeparationKeepsThem() async throws {
         let folder = try ws.recordedMeeting(seconds: 12)
         let status = try await Processing.run(folder, options: options(FakeSeparator(separation: separation, fails: true)))
