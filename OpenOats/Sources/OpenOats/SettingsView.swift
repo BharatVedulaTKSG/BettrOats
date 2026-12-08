@@ -125,6 +125,15 @@ struct GeneralTab: View {
                     }
                     .accessibilityIdentifier("settings.replayOnboarding")
                 }
+                LabeledContent("What's New") {
+                    Button("Show") { AppActions.openWhatsNew() }
+                }
+                LabeledContent("About BettrOats") {
+                    HStack {
+                        Text(AboutView.version).monospacedDigit().foregroundStyle(.secondary)
+                        Button("Credits and Changelog\u{2026}") { AppActions.openAbout() }
+                    }
+                }
             }
         }
         .formStyle(.grouped)

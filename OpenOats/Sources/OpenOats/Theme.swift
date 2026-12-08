@@ -152,8 +152,12 @@ struct QuietButtonStyle: ButtonStyle {
                 .padding(.horizontal, square ? 0 : Theme.s2)
                 .frame(width: square ? 28 : nil, height: 28)
                 .frame(maxWidth: square ? nil : .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: Theme.r1, style: .continuous)
-                    .fill(Theme.ink.opacity(configuration.isPressed ? 0.1 : hover ? 0.06 : 0)))
+                // An icon button highlights as a circle, so at the round end of a glass toolbar it sits concentric
+                // with the edge instead of a square corner poking past it.
+                .background {
+                    let fill = Theme.ink.opacity(configuration.isPressed ? 0.1 : hover ? 0.06 : 0)
+                    if square { Circle().fill(fill) } else { RoundedRectangle(cornerRadius: Theme.r1, style: .continuous).fill(fill) }
+                }
                 .opacity(enabled ? 1 : 0.4)
                 .contentShape(Rectangle())
                 .onHover { hover = $0 && enabled }

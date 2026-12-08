@@ -716,7 +716,7 @@ struct MeetingDetail<Actions: View>: View {
                 .help("Show in Finder").accessibilityLabel("Show in Finder")
                 .disabled(entry.meetingFile == nil)
             Menu { actions() } label: { Image(systemName: "ellipsis") }
-                .menuStyle(.button).menuIndicator(.hidden).fixedSize()
+                .menuStyle(.button).buttonStyle(QuietButtonStyle(square: true)).menuIndicator(.hidden).fixedSize()
                 .help("More actions").accessibilityLabel("More actions")
         }
         .buttonStyle(QuietButtonStyle(square: true))
