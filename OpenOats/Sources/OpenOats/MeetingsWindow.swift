@@ -361,8 +361,12 @@ struct MeetingDetail<Actions: View>: View {
         .task(id: "\(entry.id)|\(entry.state == .done)") {
             guard entry.state == .done else { return }
             await player.load(entry.folder)
+            if let seek = Snapshots.seek { player.seek(to: seek) }
         }
         .onDisappear { player.stop() }
+        .onAppear {
+            if let find = Snapshots.find { searching = true; query = find }
+        }
         .animation(Theme.gentle, value: player.ready)
         .task(id: "\(entry.id)|\(entry.meetingFile?.path ?? "")|\(fileVersion)") {
             file = entry.meetingFile.flatMap { try? String(contentsOf: $0, encoding: .utf8) }.map(LoadedMeeting.init)

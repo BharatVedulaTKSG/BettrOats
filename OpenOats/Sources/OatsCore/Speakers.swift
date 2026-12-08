@@ -169,8 +169,10 @@ public struct VoiceBook: Codable, Sendable, Equatable {
 
     public init() {}
 
+    /// `OATS_VOICEBOOK` points elsewhere (demo pictures, tests).
     public static var defaultURL: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        if let path = ProcessInfo.processInfo.environment["OATS_VOICEBOOK"] { return URL(fileURLWithPath: path) }
+        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("OpenOats/Voices.json")
     }
 
