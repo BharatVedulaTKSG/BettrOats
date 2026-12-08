@@ -54,7 +54,7 @@ struct MenuView: View {
         }
         state.queue = model.queue.map { .init(id: $0.id, label: $0.label, active: $0.id == model.processingID) }
         state.attention = entries.filter(\.needsAttention)
-        state.recent = Array(entries.filter { $0.state == .done || $0.state == .interrupted }.prefix(3))
+        state.recent = MenuPanel.recent(entries)
         state.upNext = upNext.events.first { $0.start < Date() || Calendar.current.isDateInToday($0.start) }
         state.live = .init(running: live.running, paused: live.paused, problem: live.problem)
         state.updates = Updater.enabled
@@ -102,7 +102,7 @@ private extension MeetingEntry {
 /// The panel itself, laid out like a system menu: the panel window is the (system) glass, and what's inside it uses
 /// the system fills, not glass of its own, so nothing is glass on glass. One hero per state, with one primary action:
 /// Continue Setup, Open Privacy Settings, the Record row, or Stop. Below it rows for what needs you (a Meeting that
-/// needs attention, the next meeting on your calendar), the Processing queue and three recent Meetings, and a
+/// needs attention, the next meeting on your calendar), one list of what's processing and the day's recent Meetings, and a
 /// footer: Meetings, the Live Transcript switch (right-click for where it shows), Settings and a ⋯ menu.
 struct MenuPanel: View {
     struct State {
@@ -176,8 +176,8 @@ struct MenuPanel: View {
 
     var body: some View {
         let rows = lists && (state.attention.first != nil || state.upNext != nil)
-        let queued = !state.queue.isEmpty
-        let recents = lists && !state.recent.isEmpty
+        // Processing and recent Meetings are one list: what's being written up, then what's ready.
+        let list = !state.queue.isEmpty || (lists && !state.recent.isEmpty)
         // The hero is a card while recording and when something blocks recording; under a card, space, not a line.
         let card = state.recording != nil || state.gate != .none
         VStack(alignment: .leading, spacing: 0) {
@@ -190,15 +190,11 @@ struct MenuPanel: View {
                 }
                 .transition(Theme.rise)
             }
-            if queued {
+            if list {
                 separator(afterCard: card && !rows)
-                queue.transition(Theme.rise)
-            }
-            if recents {
-                separator(afterCard: card && !rows && !queued)
                 recent.transition(Theme.rise)
             }
-            separator(afterCard: card && !rows && !queued && !recents)
+            separator(afterCard: card && !rows && !list)
             footer
         }
         .padding(Self.inset)
@@ -235,11 +231,8 @@ struct MenuPanel: View {
 
     private var recordTitle: String { state.callName.map { "Record \($0) Call" } ?? "Start Recording" }
 
-    private var recordDetail: String {
-        if let call = state.callName { return "\(call) is on a call" }
-        if !state.queue.isEmpty { return state.queue.count == 1 ? "A Meeting is processing" : "\(state.queue.count) Meetings processing" }
-        return "Ready when you are"
-    }
+    /// Only when there's something to say; otherwise the row is one line.
+    private var recordDetail: String? { state.callName.map { "\($0) is on a call" } }
 
     private var recordRow: some View {
         Button(action: actions.record) {
@@ -247,7 +240,7 @@ struct MenuPanel: View {
                 RecordGlyph()
                 VStack(alignment: .leading, spacing: 1) {
                     Text(recordTitle).font(Theme.reading.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
-                    Text(recordDetail).font(Theme.meta).foregroundStyle(.secondary).lineLimit(1)
+                    if let detail = recordDetail { Text(detail).font(Theme.meta).foregroundStyle(.secondary).lineLimit(1) }
                 }
                 Spacer(minLength: Theme.s2)
                 // The shortcut as a menu shows one: plain and quiet.
@@ -384,32 +377,31 @@ struct MenuPanel: View {
         return start.formatted(date: .omitted, time: .shortened)
     }
 
-    private var queue: some View {
+    private var recent: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SectionHeader(title: "Processing")
+            // While recording only the queue shows here.
+            SectionHeader(title: lists && !state.recent.isEmpty ? "Recent" : "Processing")
             ForEach(state.queue) { meeting in
                 Button { actions.open(meeting.id) } label: {
                     VStack(alignment: .leading, spacing: 5) {
                         HStack(spacing: Theme.s2) {
+                            Image(systemName: meeting.active ? "waveform" : "clock")
+                                .font(.system(size: 12))
+                                .foregroundStyle(meeting.active ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(.secondary))
+                                .frame(width: 16)
                             Text(meeting.label).font(Theme.ui).foregroundStyle(.primary).lineLimit(1).truncationMode(.tail)
                             Spacer(minLength: Theme.s2)
                             Text(meeting.active ? "Processing" : "Waiting").font(Theme.meta)
                                 .foregroundStyle(meeting.active ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(.tertiary))
                         }
-                        if meeting.active { ProcessingBar(running: visible) }
+                        if meeting.active { ProcessingBar(running: visible).padding(.leading, 16 + Theme.s2) }
                     }
                 }
                 .buttonStyle(MenuRowStyle())
                 .accessibilityElement(children: .combine)
                 .transition(Theme.rise)
             }
-        }
-    }
-
-    private var recent: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            SectionHeader(title: "Recent")
-            ForEach(state.recent) { entry in
+            if lists { ForEach(state.recent) { entry in
                 Button { actions.open(entry.id) } label: {
                     HStack(spacing: Theme.s2) {
                         Image(systemName: entry.state == .interrupted ? "waveform.badge.exclamationmark" : "doc.text")
@@ -423,19 +415,18 @@ struct MenuPanel: View {
                 .help(entry.minutes.map { "\(entry.date.formatted(date: .complete, time: .shortened)), \($0) min" }
                     ?? entry.date.formatted(date: .complete, time: .shortened))
                 .accessibilityLabel("\(entry.title), \(entry.date.formatted(date: .abbreviated, time: .shortened))")
-            }
+            } }
         }
     }
 
-    /// "9:41 AM" today, then "Yesterday", the weekday within a week, else "Dec 3".
+    /// The three newest finished Meetings from the last 24 hours.
+    static func recent(_ entries: [MeetingEntry], now: Date = Date()) -> [MeetingEntry] {
+        Array(entries.filter { ($0.state == .done || $0.state == .interrupted) && $0.date > now.addingTimeInterval(-86_400) }.prefix(3))
+    }
+
+    /// "9:41 AM" today, "Yesterday" before that (the list only goes back 24 hours).
     static func when(_ date: Date, now: Date = Date()) -> String {
-        let calendar = Calendar.current
-        if calendar.isDate(date, inSameDayAs: now) { return date.formatted(date: .omitted, time: .shortened) }
-        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) { return "Yesterday" }
-        if let week = calendar.date(byAdding: .day, value: -6, to: calendar.startOfDay(for: now)), date >= week {
-            return date.formatted(.dateTime.weekday(.wide))
-        }
-        return date.formatted(.dateTime.month(.abbreviated).day())
+        Calendar.current.isDate(date, inSameDayAs: now) ? date.formatted(date: .omitted, time: .shortened) : "Yesterday"
     }
 
     // MARK: Footer

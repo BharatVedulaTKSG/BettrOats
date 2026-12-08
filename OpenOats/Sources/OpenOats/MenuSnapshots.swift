@@ -11,7 +11,7 @@ enum MenuSnapshots {
         let model = AppModel.shared
         let entries = model.store.entries(notesFolder: model.settings.load().notesFolder)
         let attention = entries.filter { if case .needsAttention = $0.state { true } else { false } }
-        let recent = Array(entries.filter { $0.state == .done || $0.state == .interrupted }.prefix(3))
+        let recent = MenuPanel.recent(entries)
         let hotkey = "⌃⌥⌘R"
         let levels: (Track) -> Float = { $0 == .mic ? 0.42 : 0.18 }
         let recording = MenuPanel.State.Recording(title: "Weekly Product Sync with Jane Cooper",
