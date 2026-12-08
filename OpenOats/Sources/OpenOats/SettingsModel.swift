@@ -22,7 +22,10 @@ final class SettingsModel: ObservableObject {
         }
     }
     @Published var hotkey = Hotkey.saved { didSet { Hotkey.saved = hotkey } }
-    @Published private(set) var recordingHotkey = false
+    @Published var selfHotkey = Hotkey.saved(.selfRecording) { didSet { Hotkey.save(selfHotkey, for: .selfRecording) } }
+    /// Which shortcut is waiting for keys, if any.
+    @Published private(set) var recordingHotkeyRole: Hotkey.Role?
+    var recordingHotkey: Bool { recordingHotkeyRole == .record }
     @Published var vocabulary: String { didSet { settings.vocabulary = vocabulary.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty } } }
     @Published private(set) var notesTest: String?
     @Published private(set) var transcriptionTest: String?
@@ -209,15 +212,21 @@ final class SettingsModel: ObservableObject {
         if panel.runModal() == .OK, let url = panel.url { settings.notesFolder = url }
     }
 
-    /// The next ⌃/⌥/⌘ shortcut becomes the hotkey; Esc cancels. The old one is off meanwhile so it can be pressed again.
-    func recordHotkey() {
-        recordingHotkey = true
-        HotkeyMonitor.register(nil)
+    /// The next ⌃/⌥/⌘ shortcut becomes the hotkey for `role`; Esc cancels. The old one is off meanwhile so it can be
+    /// pressed again. The other role's shortcut isn't taken: it beeps and keeps waiting.
+    func recordHotkey(_ role: Hotkey.Role = .record) {
+        if recordingHotkeyRole != nil { endHotkeyRecording() }
+        recordingHotkeyRole = role
+        HotkeyMonitor.register(nil, for: role)
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             let key = Hotkey(event), cancel = event.keyCode == 53
             MainActor.assumeIsolated {
-                if let key { self?.hotkey = key }
-                if key != nil || cancel { self?.endHotkeyRecording() }
+                guard let self else { return }
+                if let key, key == (role == .record ? self.selfHotkey : self.hotkey) { NSSound.beep(); return }
+                if let key {
+                    if role == .record { self.hotkey = key } else { self.selfHotkey = key }
+                }
+                if key != nil || cancel { self.endHotkeyRecording() }
             }
             return nil
         }
@@ -226,8 +235,8 @@ final class SettingsModel: ObservableObject {
     func endHotkeyRecording() {
         monitor.map(NSEvent.removeMonitor)
         monitor = nil
-        recordingHotkey = false
-        HotkeyMonitor.register(hotkey)
+        if let role = recordingHotkeyRole { HotkeyMonitor.register(role == .record ? hotkey : selfHotkey, for: role) }
+        recordingHotkeyRole = nil
     }
 
     /// The "Name Meetings after calendar events" switch. Turning it on asks for calendar access the first time and

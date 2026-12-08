@@ -47,10 +47,12 @@ struct MenuView: View {
         }
         state.callName = model.calls.last?.name
         state.hotkey = Hotkey.saved?.label
+        state.selfHotkey = Hotkey.saved(.selfRecording)?.label
         if let recorder = model.recorder, let startedAt = model.startedAt {
-            state.recording = .init(title: model.recordingTitle ?? model.calls.last.map { "\($0.name) Call" } ?? "Untitled Meeting",
-                                    startedAt: startedAt, muted: model.mutedInCall, lowDisk: model.lowDiskSpace,
-                                    level: { recorder.levels[$0] ?? 0 })
+            let title = model.selfRecording ? "Self-recording"
+                : model.recordingTitle ?? model.calls.last.map { "\($0.name) Call" } ?? "Untitled Meeting"
+            state.recording = .init(title: title, startedAt: startedAt, muted: model.mutedInCall, lowDisk: model.lowDiskSpace,
+                                    selfRecording: model.selfRecording, level: { recorder.levels[$0] ?? 0 })
         }
         state.queue = model.queue.map { .init(id: $0.id, label: $0.label, active: $0.id == model.processingID) }
         state.attention = entries.filter(\.needsAttention)
@@ -67,6 +69,7 @@ struct MenuView: View {
                 // A Call on: record it, so the recording stops with the Call.
                 if let call = model.calls.last { model.record(call) } else { model.start() }
             } },
+            recordSelf: { act { model.startSelfRecording() } },
             stop: { act { model.stop() } },
             unmute: { model.unmuteInTeams() },
             setup: { act { Dock.show(); OnboardingPanel.shared.show() } },
@@ -114,6 +117,8 @@ struct MenuPanel: View {
             var startedAt: Date
             var muted = false
             var lowDisk: Int64?
+            /// Your microphone only: one meter, no Call.
+            var selfRecording = false
             var level: (Track) -> Float
         }
         struct Queued: Identifiable, Equatable {
@@ -130,6 +135,8 @@ struct MenuPanel: View {
         var gate = Gate.none
         var callName: String?
         var hotkey: String?
+        /// The Self-recording shortcut's label.
+        var selfHotkey: String?
         var recording: Recording?
         var queue: [Queued] = []
         var attention: [MeetingEntry] = []
@@ -141,6 +148,8 @@ struct MenuPanel: View {
 
     struct Actions {
         var record: @MainActor () -> Void
+        /// A Self-recording: your microphone only.
+        var recordSelf: @MainActor () -> Void
         var stop: @MainActor () -> Void
         var unmute: @MainActor () -> Void
         var setup: @MainActor () -> Void
@@ -156,7 +165,7 @@ struct MenuPanel: View {
         var about: @MainActor () -> Void
         var quit: @MainActor () -> Void
 
-        static let none = Actions(record: {}, stop: {}, unmute: {}, setup: {}, allowMic: {}, open: { _ in }, prepare: { _ in }, join: { _ in },
+        static let none = Actions(record: {}, recordSelf: {}, stop: {}, unmute: {}, setup: {}, allowMic: {}, open: { _ in }, prepare: { _ in }, join: { _ in },
                                   openMeetings: {}, openSettings: {}, liveSettings: {}, openLiveWindow: {}, checkForUpdates: {},
                                   about: {}, quit: {})
     }
@@ -226,7 +235,7 @@ struct MenuPanel: View {
             switch state.gate {
             case .setup: setupCard.transition(Theme.rise)
             case .micDenied: micCard.transition(Theme.rise)
-            case .none: recordRow.transition(Theme.rise)
+            case .none: VStack(spacing: 0) { recordRow; selfRow }.transition(Theme.rise)
             }
         }
     }
@@ -254,6 +263,28 @@ struct MenuPanel: View {
         .accessibilityHint(state.hotkey.map { "Shortcut \($0)" } ?? "")
     }
 
+    /// Under Record: a quieter row for a Self-recording, your microphone alone.
+    private var selfRow: some View {
+        Button(action: actions.recordSelf) {
+            HStack(spacing: Theme.s3) {
+                ZStack {
+                    Circle().fill(.fill.tertiary).frame(width: 26, height: 26)
+                    Image(systemName: "mic.fill").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.recording)
+                }
+                .frame(width: 34)
+                .accessibilityHidden(true)
+                Text("Record Yourself").font(Theme.ui).foregroundStyle(.primary).lineLimit(1)
+                Text("Mic only").font(Theme.meta).foregroundStyle(.secondary).lineLimit(1)
+                Spacer(minLength: Theme.s2)
+                if let key = state.selfHotkey { Text(key).font(Theme.ui).foregroundStyle(.tertiary).accessibilityHidden(true) }
+            }
+        }
+        .buttonStyle(MenuRowStyle(vertical: Theme.s1))
+        .help("A Self-recording: just your microphone, no call audio. It's transcribed and written up like a meeting.")
+        .accessibilityLabel("Record Yourself, microphone only")
+        .accessibilityHint(state.selfHotkey.map { "Shortcut \($0)" } ?? "")
+    }
+
     private func recordingCard(_ recording: State.Recording) -> some View {
         VStack(alignment: .leading, spacing: Theme.s3) {
             VStack(alignment: .leading, spacing: 2) {
@@ -261,7 +292,7 @@ struct MenuPanel: View {
                     PulsingDot(running: visible)
                     Text("Recording").font(Theme.eyebrow).foregroundStyle(Theme.recording)
                     Spacer(minLength: Theme.s2)
-                    if let key = state.hotkey { Text(key).font(Theme.meta).foregroundStyle(.tertiary).accessibilityHidden(true) }
+                    if let key = recording.selfRecording ? state.selfHotkey : state.hotkey { Text(key).font(Theme.meta).foregroundStyle(.tertiary).accessibilityHidden(true) }
                 }
                 Text(recording.title)
                     .font(Theme.uiStrong).foregroundStyle(.primary)
@@ -298,9 +329,11 @@ struct MenuPanel: View {
                         .transition(.opacity)
                     }
                 }
-                HStack(spacing: Theme.s2) {
-                    LevelMeter(label: "Them", speaker: "Them", running: visible, labelWidth: 40) { recording.level(.system) }
-                    if recording.muted { Color.clear.frame(width: MuteButtonStyle.size, height: 1) }
+                if !recording.selfRecording {
+                    HStack(spacing: Theme.s2) {
+                        LevelMeter(label: "Them", speaker: "Them", running: visible, labelWidth: 40) { recording.level(.system) }
+                        if recording.muted { Color.clear.frame(width: MuteButtonStyle.size, height: 1) }
+                    }
                 }
             }
             if recording.lowDisk != nil || state.live.problem != nil {
@@ -422,7 +455,7 @@ struct MenuPanel: View {
             if lists { ForEach(state.recent) { entry in
                 Button { actions.open(entry.id) } label: {
                     HStack(spacing: Theme.s2) {
-                        Image(systemName: entry.state == .interrupted ? "waveform.badge.exclamationmark" : "doc.text")
+                        Image(systemName: entry.state == .interrupted ? "waveform.badge.exclamationmark" : entry.selfRecording ? "mic" : "doc.text")
                             .font(.system(size: 12)).foregroundStyle(.secondary).frame(width: 16)
                         Text(entry.title).font(Theme.ui).foregroundStyle(.primary).lineLimit(1).truncationMode(.tail)
                         Spacer(minLength: Theme.s2)

@@ -17,6 +17,8 @@ final class AppModel: ObservableObject {
     let settings = SettingsStore()
     @Published private(set) var recorder: Recorder?
     @Published private(set) var startedAt: Date?
+    /// The recording is a Self-recording: your microphone only, not tied to a Call.
+    @Published private(set) var selfRecording = false
     @Published private(set) var queue: [QueuedMeeting] = []
     @Published private(set) var processingID: String?
     /// Free bytes once the Recorder warns about disk space, until the recording ends.
@@ -140,8 +142,9 @@ final class AppModel: ObservableObject {
         case let .started(call):
             guard !settings.load().ignoredCallApps.contains(call.id), !calls.contains(call) else { return }
             calls.append(call)
-            // Recording started before joining: the recording is of this Call, and ends with it.
-            if recorder != nil, recordingCall == nil { recordingCall = call }
+            // Recording started before joining: the recording is of this Call, and ends with it. Not a Self-recording,
+            // which belongs to no Call.
+            if recorder != nil, recordingCall == nil, !selfRecording { recordingCall = call }
             // One prompt per Call, and none while recording: a Call that was recorded, or answered, isn't asked again.
             if recorder == nil, settings.load().askToRecordCalls { CallStartPrompt.shared.ask(call) }
         case let .ended(call):
@@ -155,20 +158,30 @@ final class AppModel: ObservableObject {
 
     func toggleRecording() { recorder == nil ? start() : stop() }
 
-    func start() {
+    /// Starts or stops a Self-recording (the Self-recording shortcut). Stops any recording that's on.
+    func toggleSelfRecording() { recorder == nil ? startSelfRecording() : stop() }
+
+    /// Records your microphone alone, as a Self-recording: no system audio, no Call. Processed like any Meeting.
+    func startSelfRecording() { start(selfRecording: true) }
+
+    func start(selfRecording: Bool = false) {
         guard recorder == nil else { return }
         do {
             // `OATS_FAKE_CAPTURE=1` (UI smoke suite): a test tone instead of the mic and system audio.
             let source: any CaptureSource = ProcessInfo.processInfo.environment["OATS_FAKE_CAPTURE"] == "1" ? ToneSource()
-                : LiveCapture { problem in Task { @MainActor in Notifier.post("Recording problem", "\(problem)") } }
+                : LiveCapture(includeSystem: !selfRecording) { problem in Task { @MainActor in Notifier.post("Recording problem", "\(problem)") } }
             recorder = try Recorder.start(store: store, source: source, language: settings.load().meetingLanguage,
+                                          selfRecording: selfRecording,
                                           onEvent: { event in Task { @MainActor in AppModel.shared.handle(event) } })
             startedAt = Date()
+            self.selfRecording = selfRecording
             CallPrompt.withdraw(calls)
-            // A Call already on: this recording is of it, so it stops when the Call ends (record(_:) may name another).
-            recordingCall = calls.last
             startLive()
             startDraft()
+            // A Self-recording is no Call's: it doesn't stop with one, and reads nothing from Teams or the screen.
+            guard !selfRecording else { return }
+            // A Call already on: this recording is of it, so it stops when the Call ends (record(_:) may name another).
+            recordingCall = calls.last
             startTitles()
             if let recorder, let startedAt { ShareSnapshots.shared.start(recorder.folder, startedAt: startedAt) }
         } catch {
@@ -182,11 +195,16 @@ final class AppModel: ObservableObject {
         startedAt = nil
         lowDiskSpace = nil
         recordingCall = nil
+        let wasSelfRecording = selfRecording
+        selfRecording = false
         stopTitles()
         do { try recorder.stop() } catch { Notifier.post("The recording didn't close cleanly", error.localizedDescription) }
         LiveSession.shared.finish()
-        nameFromCalendar(recorder.folder)
-        fillFromPrep(recorder.folder)
+        // A Self-recording isn't the meeting on your calendar: no title or prep notes from it.
+        if !wasSelfRecording {
+            nameFromCalendar(recorder.folder)
+            fillFromPrep(recorder.folder)
+        }
         enqueue(recorder.folder)
     }
 

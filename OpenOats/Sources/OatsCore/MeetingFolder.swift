@@ -30,6 +30,9 @@ public struct MeetingStatus: Codable, Sendable, Equatable {
     /// How sure the naming was (0…1) for each voice it named, here or from another Meeting, so stronger evidence later
     /// may replace a weaker name. A named voice without one (named before this was kept) is left as it is.
     public var speakerConfidence: [String: Double]?
+    /// A Self-recording: only your microphone was recorded (no call, no system audio). Tagged `self-recording` in the
+    /// Meeting file; otherwise processed like any Meeting. nil for a Meeting.
+    public var selfRecording: Bool?
 
     public init(state: State, startedAt: Date, language: String? = nil) {
         self.state = state
@@ -139,11 +142,13 @@ public struct MeetingStore: Sendable {
     public init(root: URL = MeetingStore.defaultRoot) { self.root = root }
 
     /// A new, empty Meeting folder in state `recording` (the Recorder then writes `mic.pcm` / `system.pcm`).
-    public func create(startedAt: Date = Date(), language: String? = nil) throws -> MeetingFolder {
+    public func create(startedAt: Date = Date(), language: String? = nil, selfRecording: Bool = false) throws -> MeetingFolder {
         let stamp = Self.idFormatter.string(from: startedAt)
         let folder = MeetingFolder(url: root.appendingPathComponent("\(stamp)-\(UUID().uuidString.prefix(4).lowercased())"))
         try FileManager.default.createDirectory(at: folder.url, withIntermediateDirectories: true)
-        try folder.writeStatus(MeetingStatus(state: .recording, startedAt: startedAt, language: language))
+        var status = MeetingStatus(state: .recording, startedAt: startedAt, language: language)
+        if selfRecording { status.selfRecording = true }
+        try folder.writeStatus(status)
         return folder
     }
 

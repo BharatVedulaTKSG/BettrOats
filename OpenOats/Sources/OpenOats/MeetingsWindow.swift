@@ -247,6 +247,7 @@ struct MeetingRow: View {
             HStack(spacing: Theme.s1 + 2) {
                 Text(entry.date.formatted(recent ? .dateTime.hour().minute() : .dateTime.day().month(.abbreviated).hour().minute())).fixedSize()
                 if let minutes = entry.minutes { Text("·").foregroundStyle(Theme.ink3).accessibilityHidden(true); Text("\(minutes) min").fixedSize() }
+                if entry.selfRecording { SelfRecordingTag(compact: true).fixedSize() }
                 Spacer(minLength: 0)
                 StateBadge(state: entry.state).fixedSize().layoutPriority(1)
             }
@@ -273,6 +274,26 @@ struct MeetingRow: View {
         .animation(Theme.gentle, value: entry.state)
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// The tag on a Self-recording (your microphone only), in the sidebar row and the Meeting's header.
+struct SelfRecordingTag: View {
+    /// The sidebar's smaller version.
+    var compact = false
+
+    var body: some View {
+        HStack(spacing: 3) {
+            Image(systemName: "mic.fill").imageScale(.small)
+            Text("Self-recording")
+        }
+        .font(compact ? Theme.caption.weight(.medium) : Theme.meta)
+        .foregroundStyle(Theme.ink2)
+        .padding(.horizontal, compact ? 6 : Theme.s2).frame(height: compact ? 18 : 22)
+        .background(Capsule().fill(Theme.ink.opacity(0.07)))
+        .help("Self-recording: only your microphone was recorded")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Self-recording")
     }
 }
 
@@ -581,6 +602,7 @@ struct MeetingDetail<Actions: View>: View {
         HStack(spacing: Theme.s2) {
             Text(Self.day(entry.date)).modifier(Chip())
             if let minutes = entry.minutes { Text("\(minutes) min").monospacedDigit().modifier(Chip()) }
+            if entry.selfRecording { SelfRecordingTag() }
             if let file, !file.speakers.isEmpty {
                 Button { showsSpeakers = true } label: {
                     HStack(spacing: Theme.s1) {

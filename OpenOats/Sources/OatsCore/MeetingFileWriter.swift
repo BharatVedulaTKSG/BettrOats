@@ -15,7 +15,12 @@ enum MeetingFileWriter {
         var turns: [Turn]
         /// The participant when nobody spoke (`participants` must not be empty): `You`, or `Speaker` for a mixed import.
         var defaultSpeaker: String
+        /// Only your microphone: tagged `self-recording`, and titled "Self-recording, <date>" without a Notes title.
+        var selfRecording = false
     }
+
+    /// The Meeting file tag of a Self-recording.
+    static let selfRecordingTag = "self-recording"
 
     /// `YYYY-MM-DD-HHMM` at the start of a Meeting file name (2.0 and 1.x).
     static let datePrefix = #"^\d{4}-\d{2}-\d{2}-\d{4}"#
@@ -25,8 +30,13 @@ enum MeetingFileWriter {
         date.formatted(date: .abbreviated, time: .shortened)
     }
 
+    /// A Self-recording's title when the Notes backend gave none.
+    static func selfRecordingTitle(_ date: Date) -> String {
+        "Self-recording, \(fallbackTitle(date))"
+    }
+
     static func markdown(_ c: Content) -> String {
-        let title = c.title ?? fallbackTitle(c.startedAt)
+        let title = c.title ?? (c.selfRecording ? selfRecordingTitle(c.startedAt) : fallbackTitle(c.startedAt))
         let iso = ISO8601DateFormatter()
         iso.timeZone = .current
         let speakers = c.turns.reduce(into: [String]()) { seen, turn in
@@ -40,6 +50,7 @@ enum MeetingFileWriter {
         if let language = c.language { lines.append("language: \(language)") }
         if let engine = c.engine { lines.append("engine: \(engine)") }
         if c.interrupted { lines.append("interrupted: true") }
+        if c.selfRecording { lines.append("tags: [\(selfRecordingTag)]") }
         lines += ["x_openoats_meeting: \(quote(c.meetingID))", "---", "", "# \(title)", ""]
         if let notes = c.notes?.trimmingCharacters(in: .whitespacesAndNewlines), !notes.isEmpty {
             lines += [notes, ""]

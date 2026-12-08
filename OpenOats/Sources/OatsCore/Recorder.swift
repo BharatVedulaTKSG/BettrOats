@@ -82,9 +82,10 @@ public final class Recorder: @unchecked Sendable {
     }
 
     /// Creates a Meeting in state `recording` and starts capturing into it. If capture can't start, the new Meeting
-    /// folder is removed again.
+    /// folder is removed again. A Self-recording writes the Mic track only: there is no System track for Processing
+    /// to transcribe, separate or echo-cancel against, so only You speaks.
     public static func start(
-        store: MeetingStore, source: any CaptureSource, language: String?, flushInterval: TimeInterval = 2,
+        store: MeetingStore, source: any CaptureSource, language: String?, selfRecording: Bool = false, flushInterval: TimeInterval = 2,
         clock: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
         freeSpace: @escaping @Sendable (URL) -> Int64 = Recorder.freeSpace,
         onEvent: @escaping @Sendable (RecorderEvent) -> Void = { _ in }
@@ -92,9 +93,10 @@ public final class Recorder: @unchecked Sendable {
         try FileManager.default.createDirectory(at: store.root, withIntermediateDirectories: true)
         let free = freeSpace(store.root)
         guard free >= startMinimum else { throw RecorderError.notEnoughDisk(freeBytes: free) }
-        let folder = try store.create(language: language)
+        let folder = try store.create(language: language, selfRecording: selfRecording)
         do {
-            let recorder = try Recorder(folder: folder, source: source, clock: clock, freeSpace: freeSpace, onEvent: onEvent)
+            let recorder = try Recorder(folder: folder, source: source, tracks: selfRecording ? [.mic] : [.mic, .system],
+                                        clock: clock, freeSpace: freeSpace, onEvent: onEvent)
             try recorder.begin(flushInterval: flushInterval)
             return recorder
         } catch {
@@ -103,7 +105,7 @@ public final class Recorder: @unchecked Sendable {
         }
     }
 
-    private init(folder: MeetingFolder, source: any CaptureSource, clock: @escaping @Sendable () -> TimeInterval,
+    private init(folder: MeetingFolder, source: any CaptureSource, tracks: [Track], clock: @escaping @Sendable () -> TimeInterval,
                  freeSpace: @escaping @Sendable (URL) -> Int64, onEvent: @escaping @Sendable (RecorderEvent) -> Void) throws {
         self.folder = folder
         self.source = source
@@ -111,7 +113,7 @@ public final class Recorder: @unchecked Sendable {
         self.freeSpace = freeSpace
         self.onEvent = onEvent
         lock = try folder.lock()
-        for (track, url) in [(Track.mic, folder.micTrackURL), (.system, folder.systemTrackURL)] {
+        for (track, url) in [(Track.mic, folder.micTrackURL), (.system, folder.systemTrackURL)] where tracks.contains(track) {
             FileManager.default.createFile(atPath: url.path, contents: nil)
             writers[track] = Writer(handle: try FileHandle(forWritingTo: url))
         }

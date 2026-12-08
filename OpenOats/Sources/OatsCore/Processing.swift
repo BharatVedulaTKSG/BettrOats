@@ -508,7 +508,8 @@ public enum Processing {
         let content = MeetingFileWriter.Content(
             meetingID: folder.id, title: title, startedAt: status.startedAt, duration: status.length ?? 60,
             language: status.language, engine: status.transcriptionBackend, interrupted: status.interrupted,
-            notes: written, turns: notes?.turns ?? turns, defaultSpeaker: folder.isMixed ? "Speaker" : "You"
+            notes: written, turns: notes?.turns ?? turns, defaultSpeaker: folder.isMixed ? "Speaker" : "You",
+            selfRecording: status.selfRecording == true
         )
         let data = Data(MeetingFileWriter.markdown(content).utf8)
         let fm = FileManager.default
@@ -519,7 +520,8 @@ public enum Processing {
         } else {
             if let previous = status.meetingFile, fm.fileExists(atPath: previous) { try fm.removeItem(atPath: previous) }
             try fm.createDirectory(at: options.notesFolder, withIntermediateDirectories: true)
-            url = MeetingFileWriter.freeURL(base: MeetingFileWriter.baseName(title: title, startedAt: status.startedAt), in: options.notesFolder)
+            let named = title ?? (status.selfRecording == true ? "Self-recording" : nil)
+            url = MeetingFileWriter.freeURL(base: MeetingFileWriter.baseName(title: named, startedAt: status.startedAt), in: options.notesFolder)
         }
         try data.write(to: url, options: .atomic)
         do {

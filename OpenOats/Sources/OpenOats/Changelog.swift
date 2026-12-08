@@ -14,6 +14,7 @@ struct Release: Identifiable {
             "A small glass card asks to record a minute before a calendar meeting with a call link, and when a call starts. Record, not now, or never for that app.",
             "Calmer subtitles: lines stay put, only the new words fade in, and the oldest line dissolves at the top instead of the whole block jumping.",
             "A new menu bar panel with one clear action for each moment: Record when idle, a big Stop and your levels while recording.",
+            "Record yourself: a Self-recording takes your microphone only, from Record Yourself in the menu bar, ⌃⌥⌘M or File › Record Yourself. It's transcribed and written up like a meeting, and tagged Self-recording.",
             "Filter by person: the button beside the Meetings count shows only the Meetings someone was in.",
             "Name someone once and every past Meeting with their voice or their name in it is updated too.",
             "Vocabulary catches names heard as two words or spelled another way, so a product name comes out right.",

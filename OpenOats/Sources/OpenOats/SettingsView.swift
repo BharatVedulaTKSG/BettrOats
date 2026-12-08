@@ -40,6 +40,18 @@ extension View {
 struct GeneralTab: View {
     @ObservedObject var model: SettingsModel
 
+    /// A global shortcut: its keys, Change… (then "Press a shortcut…" and Cancel), and Turn Off.
+    private func shortcutRow(_ title: String, role: Hotkey.Role, key: Hotkey?, off: @escaping () -> Void) -> some View {
+        let waiting = model.recordingHotkeyRole == role
+        return LabeledContent(title) {
+            HStack {
+                Text(waiting ? "Press a shortcut\u{2026}" : key?.label ?? "Off").foregroundStyle(.secondary)
+                Button(waiting ? "Cancel" : "Change\u{2026}") { waiting ? model.endHotkeyRecording() : model.recordHotkey(role) }
+                if key != nil, !waiting { Button("Turn Off", action: off) }
+            }
+        }
+    }
+
     var body: some View {
         Form {
             Section {
@@ -54,15 +66,10 @@ struct GeneralTab: View {
                     Text("System (\(SettingsModel.languageName(OatsCore.Settings().meetingLanguage)))").tag("")
                     ForEach(model.languages, id: \.self) { Text(SettingsModel.languageName($0)).tag($0) }
                 }
-                LabeledContent("Hotkey") {
-                    HStack {
-                        Text(model.recordingHotkey ? "Press a shortcut\u{2026}" : model.hotkey?.label ?? "Off").foregroundStyle(.secondary)
-                        Button(model.recordingHotkey ? "Cancel" : "Change\u{2026}") {
-                            model.recordingHotkey ? model.endHotkeyRecording() : model.recordHotkey()
-                        }
-                        if model.hotkey != nil, !model.recordingHotkey { Button("Turn Off") { model.hotkey = nil } }
-                    }
-                }
+                shortcutRow("Hotkey", role: .record, key: model.hotkey) { model.hotkey = nil }
+                    .help("Starts and stops recording a meeting: your mic and the call's sound.")
+                shortcutRow("Self-recording hotkey", role: .selfRecording, key: model.selfHotkey) { model.selfHotkey = nil }
+                    .help("Starts and stops a Self-recording: your microphone only, processed like a meeting.")
                 Toggle("Delete audio after transcribing", isOn: $model.settings.deleteAudioAfterProcessing)
                     .help("Keeps only the Meeting file. Without the audio, a Meeting can't be re-processed.")
             }

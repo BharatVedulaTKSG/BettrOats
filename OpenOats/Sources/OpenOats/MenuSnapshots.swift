@@ -20,7 +20,8 @@ enum MenuSnapshots {
         let next = CalendarEvent(title: "Keycloak Rollout Check-in", start: Date().addingTimeInterval(11 * 60 + 30),
                                  end: Date().addingTimeInterval(41 * 60), withOthers: true, id: "demo-next",
                                  callLink: URL(string: "https://teams.microsoft.com/l/meetup-join/demo"))
-        let idle = MenuPanel.State(hotkey: hotkey, attention: attention, recent: recent, upNext: next)
+        var idle = MenuPanel.State(hotkey: hotkey, attention: attention, recent: recent, upNext: next)
+        idle.selfHotkey = "⌃⌥⌘M"
         let call = MenuPanel.State(callName: "Teams", hotkey: hotkey, recent: recent)
         let live = MenuPanel.State(hotkey: hotkey, recording: recording, live: .init(running: true))
         var alerts = MenuPanel.State(hotkey: hotkey, live: .init(paused: true, problem: "The live transcript stopped: the model didn't load."))
@@ -31,11 +32,13 @@ enum MenuSnapshots {
         var processing = idle
         processing.attention = []
         processing.queue = [.init(id: "q1", label: "Roadmap Planning", active: true), .init(id: "q2", label: "Design Crit", active: false)]
+        var selfRecording = MenuPanel.State(hotkey: hotkey, selfHotkey: "⌃⌥⌘M", live: .init(running: true))
+        selfRecording.recording = .init(title: "Self-recording", startedAt: Date().addingTimeInterval(-214), selfRecording: true, level: levels)
         let setup = MenuPanel.State(gate: .setup, hotkey: hotkey)
         let mic = MenuPanel.State(gate: .micDenied, hotkey: hotkey, recent: recent)
 
         let states: [(String, MenuPanel.State, Bool)] = [
-            ("idle", idle, true), ("call", call, true), ("recording", live, true), ("recording-alerts", alerts, false),
+            ("idle", idle, true), ("call", call, true), ("recording", live, true), ("recording-alerts", alerts, false), ("self-recording", selfRecording, true),
             ("processing", processing, true), ("setup", setup, true), ("mic", mic, true),
         ]
         for (name, state, liveOn) in states {

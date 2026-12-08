@@ -12,6 +12,8 @@ public final class LiveCapture: CaptureSource, @unchecked Sendable {
     static let stallAfter: TimeInterval = 4
     private let queue = DispatchQueue(label: "openoats.capture", qos: .userInitiated)
     private let onProblem: @Sendable (String) -> Void
+    /// False for a Self-recording: the mic only, no process tap on the output.
+    private let includeSystem: Bool
     private lazy var mic = MicCapture(queue: queue)
     private let system = SystemAudioCapture()
     private var deliver: (@Sendable (CapturedAudio) -> Void)?
@@ -28,7 +30,9 @@ public final class LiveCapture: CaptureSource, @unchecked Sendable {
 
     /// `onProblem` gets trouble that doesn't stop the recording (a mic that can't start, a track that can't be rebuilt),
     /// on a background thread or, for the mic at start, on the caller's.
-    public init(onProblem: @escaping @Sendable (String) -> Void = { _ in }) {
+    /// `includeSystem` false records the mic alone (a Self-recording); then a mic that can't start is fatal.
+    public init(includeSystem: Bool = true, onProblem: @escaping @Sendable (String) -> Void = { _ in }) {
+        self.includeSystem = includeSystem
         self.onProblem = onProblem
     }
 
@@ -39,24 +43,34 @@ public final class LiveCapture: CaptureSource, @unchecked Sendable {
             // A mic that can't start (input mid Bluetooth A2DP ↔ HFP switch) doesn't lose the meeting: record system
             // audio and let the watchdog retry the mic. No system audio is fatal.
             var micProblem: String?
-            do { try startMic() } catch { micProblem = error.localizedDescription }
-            do { try system.start(deliver) } catch {
-                teardown()
-                throw error
+            do { try startMic() } catch {
+                // Mic only: without it there is nothing to record.
+                guard includeSystem else {
+                    teardown()
+                    throw error
+                }
+                micProblem = error.localizedDescription
+            }
+            if includeSystem {
+                do { try system.start(deliver) } catch {
+                    teardown()
+                    throw error
+                }
             }
             if let micProblem {
                 lastProblem[.mic] = micProblem
                 onProblem(micProblem)
             }
             IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleSystemSleep as CFString, IOPMAssertionLevel(kIOPMAssertionLevelOn),
-                                        "BettrOats is recording a meeting" as CFString, &assertion)
+                                        (includeSystem ? "BettrOats is recording a meeting" : "BettrOats is recording you") as CFString,
+                                        &assertion)
             listen(kAudioHardwarePropertyDefaultInputDevice) { $0.routeChanged(rebuildMic: true) }
             // The tap is bound to the output device's UID. Output changes (Bluetooth A2DP ↔ HFP) can also silence the
             // mic; rebuilding it here would cost ~0.5 s of speech each time, so the watchdog handles that, with every mic
             // eligible again.
             listen(kAudioHardwarePropertyDefaultOutputDevice) {
                 $0.routeChanged(rebuildMic: false)
-                $0.rebuild(.system, deviceChanged: true)
+                if $0.includeSystem { $0.rebuild(.system, deviceChanged: true) }
             }
             let timer = DispatchSource.makeTimerSource(queue: queue)
             timer.schedule(deadline: .now() + 2, repeating: 2, leeway: .milliseconds(500))
@@ -152,6 +166,7 @@ public final class LiveCapture: CaptureSource, @unchecked Sendable {
             }
             rebuild(.mic, deviceChanged: false)
         }
+        guard includeSystem else { return }
         let outputRunning = AudioDevices.defaultOutput.flatMap { AudioDevices.value($0, kAudioDevicePropertyDeviceIsRunningSomewhere, UInt32(0)) } == 1
         if system.activity.delivered, system.activity.age >= Self.stallAfter, pending[.system] == nil, outputRunning {
             rebuild(.system, deviceChanged: false)

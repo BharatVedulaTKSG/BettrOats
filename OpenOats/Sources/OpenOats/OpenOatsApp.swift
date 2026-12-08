@@ -50,6 +50,9 @@ struct OpenOatsApp: App {
                     Button("About BettrOats") { AppActions.openAbout() }
                     Button("What's New in BettrOats") { AppActions.openWhatsNew() }
                 }
+                CommandGroup(replacing: .newItem) {
+                    RecordCommands(model: AppModel.shared)
+                }
             }
     }
 }
@@ -137,7 +140,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     @MainActor func applicationDidFinishLaunching(_ notification: Notification) {
         Dock.follow()
-        HotkeyMonitor.register(Hotkey.saved)
+        HotkeyMonitor.registerSaved()
         SubtitleOverlay.shared.follow()
         Updater.shared.start()
         if Snapshots.folder == nil { SettingsModel.shared.followMovedApp() }
@@ -245,5 +248,24 @@ enum Dock {
         let open = NSApp.windows.contains { $0.isVisible && $0.styleMask.contains(.titled) && !($0 is NSPanel) }
         let policy: NSApplication.ActivationPolicy = open ? .regular : .accessory
         if NSApp.activationPolicy() != policy { NSApp.setActivationPolicy(policy) }
+    }
+}
+
+/// File menu: start a recording or a Self-recording, or stop the one that's on. The global shortcuts are shown in
+/// Settings; these menu items have their own in-app keys.
+struct RecordCommands: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        if model.recorder == nil {
+            Button("Start Recording") { model.start() }
+                .keyboardShortcut("r", modifiers: [.command, .shift])
+            Button("Record Yourself (Mic Only)") { model.startSelfRecording() }
+                .keyboardShortcut("m", modifiers: [.command, .shift])
+        } else {
+            // The key that started it stops it.
+            Button(model.selfRecording ? "Stop Self-recording" : "Stop Recording") { model.stop() }
+                .keyboardShortcut(model.selfRecording ? "m" : "r", modifiers: [.command, .shift])
+        }
     }
 }

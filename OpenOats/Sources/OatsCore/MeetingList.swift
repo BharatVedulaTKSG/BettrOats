@@ -12,6 +12,8 @@ public struct MeetingEntry: Identifiable, Sendable, Equatable {
     public var state: State
     public var folder: MeetingFolder?
     public var meetingFile: URL?
+    /// Only your microphone was recorded: the list and the Meeting show a Self-recording tag.
+    public var selfRecording = false
 
     /// Mic, System or mixed track files kept in the Meeting folder.
     public var audioFiles: [URL] { folder.map { f in Track.allCases.flatMap { f.trackFiles($0) } } ?? [] }
@@ -33,11 +35,12 @@ extension MeetingStore {
             case .needsAttention: .needsAttention(status.lastError ?? "Needs attention: Processing didn't finish.")
             case .done: status.interrupted ? .interrupted : .done
             }
+            let selfRecording = status.selfRecording == true
             return MeetingEntry(
                 id: folder.id, title: file.flatMap { MeetingFileHeader(url: $0)?.title } ?? status.title
-                    ?? MeetingFileWriter.fallbackTitle(status.startedAt),
+                    ?? (selfRecording ? MeetingFileWriter.selfRecordingTitle(status.startedAt) : MeetingFileWriter.fallbackTitle(status.startedAt)),
                 date: status.startedAt, duration: status.length,
-                state: state, folder: folder, meetingFile: file)
+                state: state, folder: folder, meetingFile: file, selfRecording: selfRecording)
         }
         let owned = Set(entries.compactMap { $0.meetingFile?.resolvingSymlinksInPath().path })
         let files = (try? FileManager.default.contentsOfDirectory(at: notesFolder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
@@ -47,7 +50,7 @@ extension MeetingStore {
             entries.append(MeetingEntry(
                 id: url.path, title: header.title ?? url.deletingPathExtension().lastPathComponent,
                 date: header.date ?? mtime ?? .distantPast, duration: header.minutes.map { Double($0) * 60 },
-                state: .done, meetingFile: url))
+                state: .done, meetingFile: url, selfRecording: header.selfRecording))
         }
         return entries.sorted { $0.date > $1.date }
     }
@@ -128,6 +131,8 @@ struct MeetingFileHeader {
     var title: String?
     var date: Date?
     var minutes: Int?
+    /// `tags` includes `self-recording`.
+    var selfRecording = false
 
     init?(url: URL) {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
@@ -142,6 +147,13 @@ struct MeetingFileHeader {
         title = fields["title"].map(Self.unquote)
         date = fields["date"].flatMap { ISO8601DateFormatter().date(from: $0) }
         minutes = fields["duration"].flatMap { Int($0) }
+        selfRecording = Self.tags(fields["tags"]).contains(MeetingFileWriter.selfRecordingTag)
+    }
+
+    /// An inline YAML array's items: `[a, "b"]` → a, b. A block list (`tags:` then `- a` lines) isn't read here.
+    static func tags(_ value: String?) -> [String] {
+        guard let value = value?.trimmingCharacters(in: .whitespaces), value.hasPrefix("["), value.hasSuffix("]") else { return [] }
+        return value.dropFirst().dropLast().split(separator: ",").map { unquote($0.trimmingCharacters(in: .whitespaces)) }
     }
 
     static func unquote(_ value: String) -> String {

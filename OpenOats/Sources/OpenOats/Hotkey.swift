@@ -1,23 +1,37 @@
 import AppKit
 import Carbon.HIToolbox
 
-/// Global hotkey that toggles recording; Carbon key code and modifiers, saved under `defaultsKey` (JSON; `null` = off).
+/// A global hotkey; Carbon key code and modifiers, saved per `Role` (JSON; `null` = off). One toggles recording
+/// (⌃⌥⌘R), the other a Self-recording of your microphone alone (⌃⌥⌘M).
 struct Hotkey: Codable, Equatable {
-    static let defaultsKey = "v2.hotkey"
-    static let standard = Hotkey(keyCode: UInt32(kVK_ANSI_R), modifiers: UInt32(controlKey | optionKey | cmdKey))
+    enum Role: UInt32, CaseIterable {
+        case record = 1, selfRecording = 2
+
+        var defaultsKey: String { self == .record ? "v2.hotkey" : "v2.selfHotkey" }
+        var standard: Hotkey {
+            Hotkey(keyCode: UInt32(self == .record ? kVK_ANSI_R : kVK_ANSI_M), modifiers: UInt32(controlKey | optionKey | cmdKey))
+        }
+    }
+
+    static let defaultsKey = Role.record.defaultsKey
+    static let standard = Role.record.standard
 
     var keyCode: UInt32
     var modifiers: UInt32
 
     @MainActor static var saved: Hotkey? {
-        get {
-            guard let data = AppModel.shared.settings.defaults.data(forKey: defaultsKey) else { return standard }
-            return try? JSONDecoder().decode(Hotkey?.self, from: data) ?? nil
-        }
-        set {
-            AppModel.shared.settings.defaults.set(try? JSONEncoder().encode(newValue), forKey: defaultsKey)
-            HotkeyMonitor.register(newValue)
-        }
+        get { saved(.record) }
+        set { save(newValue, for: .record) }
+    }
+
+    @MainActor static func saved(_ role: Role) -> Hotkey? {
+        guard let data = AppModel.shared.settings.defaults.data(forKey: role.defaultsKey) else { return role.standard }
+        return try? JSONDecoder().decode(Hotkey?.self, from: data) ?? nil
+    }
+
+    @MainActor static func save(_ hotkey: Hotkey?, for role: Role) {
+        AppModel.shared.settings.defaults.set(try? JSONEncoder().encode(hotkey), forKey: role.defaultsKey)
+        HotkeyMonitor.register(hotkey, for: role)
     }
 
     /// A key-down with at least one of ⌃⌥⌘ (shift alone would swallow typing), or nil.
@@ -51,22 +65,36 @@ struct Hotkey: Codable, Equatable {
 
 @MainActor
 enum HotkeyMonitor {
-    private static var ref: EventHotKeyRef?
+    private static var refs: [Hotkey.Role: EventHotKeyRef] = [:]
     private static var installed = false
 
-    /// Replaces the registered hotkey (Settings calls this after saving one); nil turns it off.
-    static func register(_ hotkey: Hotkey?) {
+    /// Both saved hotkeys, at launch.
+    static func registerSaved() {
+        for role in Hotkey.Role.allCases { register(Hotkey.saved(role), for: role) }
+    }
+
+    /// Replaces the registered hotkey for `role` (Settings calls this after saving one); nil turns it off.
+    static func register(_ hotkey: Hotkey?, for role: Hotkey.Role = .record) {
         if !installed {
             installed = true
             var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
-            InstallEventHandler(GetApplicationEventTarget(), { _, _, _ in
-                MainActor.assumeIsolated { AppModel.shared.toggleRecording() }
+            InstallEventHandler(GetApplicationEventTarget(), { _, event, _ in
+                var id = EventHotKeyID()
+                GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil,
+                                  MemoryLayout<EventHotKeyID>.size, nil, &id)
+                MainActor.assumeIsolated {
+                    if Hotkey.Role(rawValue: id.id) == .selfRecording { AppModel.shared.toggleSelfRecording() }
+                    else { AppModel.shared.toggleRecording() }
+                }
                 return noErr
             }, 1, &spec, nil, nil)
         }
-        if let ref { UnregisterEventHotKey(ref) }
-        ref = nil
+        if let ref = refs[role] { UnregisterEventHotKey(ref) }
+        refs[role] = nil
         guard let hotkey else { return }
-        RegisterEventHotKey(hotkey.keyCode, hotkey.modifiers, EventHotKeyID(signature: 0x4F_41_54_53, id: 1), GetApplicationEventTarget(), 0, &ref)
+        var ref: EventHotKeyRef?
+        RegisterEventHotKey(hotkey.keyCode, hotkey.modifiers, EventHotKeyID(signature: 0x4F_41_54_53, id: role.rawValue),
+                            GetApplicationEventTarget(), 0, &ref)
+        refs[role] = ref
     }
 }
