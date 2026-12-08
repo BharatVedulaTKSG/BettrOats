@@ -63,7 +63,20 @@ struct NotchView: View {
         .frame(width: width, height: height)
         .clipShape(shape)
         // Liquid Glass behind the black, in the island's own outline; dark, so white text reads on it.
-        .glassEffect(Self.glass ? .regular.tint(.black.opacity(0.2)) : .identity, in: shape)
+        .glassEffect(Self.glass ? .regular.tint(.black.opacity(0.15)) : .identity, in: shape)
+        // A fine rim along the sides and bottom (never across the top edge, which meets the screen's): faint where
+        // the black is, catching the light towards the bottom like the glass's own edge, which the black covers.
+        .overlay {
+            NotchShape(ear: open ? Self.ear : 0, radius: open ? 22 : notch.height > 0 ? 8 : 0, rimOnly: true)
+                .stroke(LinearGradient(stops: [.init(color: .white.opacity(0.04), location: 0),
+                                               .init(color: .white.opacity(0.1), location: 0.45),
+                                               .init(color: .white.opacity(0.34), location: 1)],
+                                       startPoint: .top, endPoint: .bottom),
+                        lineWidth: 1)
+                .padding(0.5)
+                .blendMode(.plusLighter)
+                .opacity(open ? 1 : 0)
+        }
         .environment(\.colorScheme, .dark)
         .opacity(open || notch.width > 0 ? 1 : 0)
         // The island grows like a drop leaving the notch: a soft spring, a little give only on opening.
@@ -83,17 +96,22 @@ struct NotchView: View {
         .accessibilityLabel(lines.last.map { "\($0.line.speaker): \($0.line.text)" } ?? "")
     }
 
-    /// Solid black behind the hardware notch, so the island is one with it, then an eased fade to clear over `fade`
-    /// of the rest of the island, letting the glass show through below.
+    /// Solid black behind the hardware notch, so the island is one with it, then a long, eased fade to clear over
+    /// the rest of the island: `fade` 0 is 32 pt (never shorter, so it can't read as a cut), 1 is the whole island. The glass shows
+    /// through below. Smootherstep, finely sampled: no visible edge where the fade starts or where it ends.
     static func blackFade(notch: CGFloat, height: CGFloat, fade: Double) -> some View {
-        let start = height > 0 ? min(1, notch / height) : 1
-        let end = start + max(0.06, min(1, fade)) * (1 - start)
-        // Smoothstep, sampled, so the black has no visible edge where it ends.
-        let stops = [Gradient.Stop(color: .black, location: 0), .init(color: .black, location: start)]
-            + stride(from: 0.2, through: 1.0, by: 0.2).map { t in
-                Gradient.Stop(color: .black.opacity(1 - t * t * (3 - 2 * t)), location: start + (end - start) * t)
+        guard height > 0 else { return LinearGradient(colors: [.black], startPoint: .top, endPoint: .bottom) }
+        let top = max(0, notch - 4) // the hardware notch's own rounded corners take the first few points
+        let shortest: CGFloat = 32
+        let length = shortest + CGFloat(min(1, max(0, fade))) * max(0, height - top - shortest)
+        let start = min(1, top / height), end = min(1.6, (top + length) / height)
+        let stops = [Gradient.Stop(color: .black, location: 0)]
+            + stride(from: 0.0, through: 1.0, by: 1.0 / 12).map { t in
+                let eased = t * t * t * (t * (6 * t - 15) + 10)
+                return Gradient.Stop(color: .black.opacity(1 - eased), location: start + (end - start) * t)
             }
-        return LinearGradient(stops: stops, startPoint: .top, endPoint: .bottom)
+        // A fade longer than the island keeps its curve and just ends lower; locations past 1 are dropped.
+        return LinearGradient(stops: stops.filter { $0.location <= 1 }, startPoint: .top, endPoint: .bottom)
     }
 
     /// The scroll box in window coordinates (origin bottom left), for the overlay's pointer check.
@@ -112,6 +130,8 @@ struct NotchView: View {
 struct NotchShape: Shape {
     var ear: CGFloat
     var radius: CGFloat
+    /// Just the sides and bottom, for stroking a rim; the top edge meets the screen's.
+    var rimOnly = false
 
     var animatableData: AnimatablePair<CGFloat, CGFloat> {
         get { AnimatablePair(ear, radius) }
@@ -130,7 +150,7 @@ struct NotchShape: Shape {
         p.addQuadCurve(to: CGPoint(x: w - e, y: h - r), control: CGPoint(x: w - e, y: h))
         p.addLine(to: CGPoint(x: w - e, y: e))
         p.addQuadCurve(to: CGPoint(x: w, y: 0), control: CGPoint(x: w - e, y: 0))
-        p.closeSubpath()
+        if !rimOnly { p.closeSubpath() }
         return p
     }
 }
