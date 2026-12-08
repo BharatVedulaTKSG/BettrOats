@@ -68,6 +68,7 @@ struct MenuView: View {
                 if let call = model.calls.last { model.record(call) } else { model.start() }
             } },
             stop: { act { model.stop() } },
+            unmute: { model.unmuteInTeams() },
             setup: { act { Dock.show(); OnboardingPanel.shared.show() } },
             allowMic: { act { NSWorkspace.shared.open(SettingsModel.microphoneSettings) } },
             open: { id in act { model.selection = id; AppActions.openMainWindow() } },
@@ -141,6 +142,7 @@ struct MenuPanel: View {
     struct Actions {
         var record: @MainActor () -> Void
         var stop: @MainActor () -> Void
+        var unmute: @MainActor () -> Void
         var setup: @MainActor () -> Void
         var allowMic: @MainActor () -> Void
         var open: @MainActor (String) -> Void
@@ -154,7 +156,7 @@ struct MenuPanel: View {
         var about: @MainActor () -> Void
         var quit: @MainActor () -> Void
 
-        static let none = Actions(record: {}, stop: {}, setup: {}, allowMic: {}, open: { _ in }, prepare: { _ in }, join: { _ in },
+        static let none = Actions(record: {}, stop: {}, unmute: {}, setup: {}, allowMic: {}, open: { _ in }, prepare: { _ in }, join: { _ in },
                                   openMeetings: {}, openSettings: {}, liveSettings: {}, openLiveWindow: {}, checkForUpdates: {},
                                   about: {}, quit: {})
     }
@@ -283,20 +285,36 @@ struct MenuPanel: View {
                 .help("Stop Recording")
             }
             VStack(spacing: Theme.s2) {
-                LevelMeter(label: "You", speaker: "You", running: visible, labelWidth: 40) { recording.level(.mic) }
-                LevelMeter(label: "Them", speaker: "Them", running: visible, labelWidth: 40) { recording.level(.system) }
+                HStack(spacing: Theme.s2) {
+                    LevelMeter(label: "You", speaker: "You", running: visible, labelWidth: 40) { recording.level(.mic) }
+                    // Muted in Teams: your side records silence. The button unmutes you there.
+                    if recording.muted {
+                        Button(action: actions.unmute) {
+                            Image(systemName: "mic.slash.fill").font(.system(size: 10, weight: .semibold))
+                        }
+                        .buttonStyle(MuteButtonStyle())
+                        .help("Muted in Teams, so your side records silence. Click to unmute.")
+                        .accessibilityLabel("Unmute in Teams")
+                        .transition(.opacity)
+                    }
+                }
+                HStack(spacing: Theme.s2) {
+                    LevelMeter(label: "Them", speaker: "Them", running: visible, labelWidth: 40) { recording.level(.system) }
+                    if recording.muted { Color.clear.frame(width: MuteButtonStyle.size, height: 1) }
+                }
             }
-            if recording.muted {
-                PanelNotice(icon: "mic.slash.fill", text: "Muted in Teams. Your side records silence until you unmute.")
-                    .transition(Theme.rise)
-            }
-            if let free = recording.lowDisk {
-                PanelNotice(icon: "exclamationmark.triangle.fill",
-                            text: "Low disk space: \(ByteCountFormatter.string(fromByteCount: free, countStyle: .file)) free. Recording stops below 200 MB.")
-                    .transition(Theme.rise)
-            }
-            if let problem = state.live.problem {
-                PanelNotice(icon: "captions.bubble", text: problem).transition(Theme.rise)
+            if recording.lowDisk != nil || state.live.problem != nil {
+                VStack(alignment: .leading, spacing: Theme.s1) {
+                    if let free = recording.lowDisk {
+                        PanelNotice(icon: "exclamationmark.triangle.fill",
+                                    text: "Low disk space · \(ByteCountFormatter.string(fromByteCount: free, countStyle: .file)) left",
+                                    detail: "Recording stops below 200 MB free.")
+                    }
+                    if let problem = state.live.problem {
+                        PanelNotice(icon: "captions.bubble", text: "Live transcript stopped", detail: problem)
+                    }
+                }
+                .transition(Theme.rise)
             }
         }
         .padding(Theme.s3)
@@ -583,19 +601,36 @@ private struct SectionHeader: View {
     }
 }
 
-/// An amber line inside a card: muted, low disk, the live transcript's problem.
+/// A short amber line inside a card (low disk, the live transcript's problem); the rest in its tooltip.
 private struct PanelNotice: View {
     let icon: String
     let text: String
+    var detail: String?
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             Image(systemName: icon).foregroundStyle(Theme.attention)
-            Text(text).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text(text).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
             Spacer(minLength: 0)
         }
         .font(Theme.meta)
+        .help(detail ?? text)
         .accessibilityElement(children: .combine)
+        .accessibilityHint(detail ?? "")
+    }
+}
+
+/// The muted mic beside your meter: amber, and a click unmutes you in Teams.
+private struct MuteButtonStyle: ButtonStyle {
+    static let size: CGFloat = 20
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(Theme.onFill)
+            .frame(width: Self.size, height: Self.size)
+            .background(Circle().fill(Theme.attention))
+            .brightness(configuration.isPressed ? -0.08 : 0)
+            .contentShape(Circle())
     }
 }
 
@@ -890,25 +925,89 @@ final class MeterView: NSView {
 }
 
 /// Processing in progress: a soft moss sweep while `running` (and Reduce Motion is off), a still track otherwise.
+/// The sweep is a Core Animation animation, so the render server draws it at the display's rate (120 Hz on ProMotion)
+/// with no work on the main thread per frame.
 struct ProcessingBar: View {
     let running: Bool
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !running || Theme.reduceMotion)) { timeline in
-            GeometryReader { geo in
-                let phase = timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.6) / 1.6
-                let width = geo.size.width * 0.35
-                Capsule().fill(Theme.raised)
-                    .overlay(alignment: .leading) {
-                        Capsule().fill(Theme.accent.opacity(running ? 1 : 0.35))
-                            .frame(width: running && !Theme.reduceMotion ? width : geo.size.width * (running ? 1 : 0.0))
-                            .offset(x: running && !Theme.reduceMotion ? (geo.size.width + width) * phase - width : 0)
-                    }
-                    .clipShape(Capsule())
-            }
+        Sweep(running: running, still: Theme.reduceMotion)
+            .frame(height: 3)
+            .accessibilityHidden(true)
+    }
+
+    private struct Sweep: NSViewRepresentable {
+        let running: Bool
+        let still: Bool
+        func makeNSView(context: Context) -> SweepView { SweepView() }
+        func updateNSView(_ view: SweepView, context: Context) { view.set(running: running, still: still) }
+    }
+}
+
+final class SweepView: NSView {
+    private static let period: CFTimeInterval = 1.6
+    private static let share: CGFloat = 0.35
+    private let track = CALayer(), sweep = CALayer()
+    private var running = false, still = false
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.masksToBounds = true
+        layer?.addSublayer(track)
+        layer?.addSublayer(sweep)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func set(running: Bool, still: Bool) {
+        guard running != self.running || still != self.still else { return }
+        self.running = running
+        self.still = still
+        needsLayout = true
+    }
+
+    override func layout() {
+        super.layout()
+        let radius = bounds.height / 2
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer?.cornerRadius = radius
+        track.frame = bounds
+        track.cornerRadius = radius
+        let moving = running && !still
+        let width = moving ? bounds.width * Self.share : running ? bounds.width : 0
+        sweep.bounds = CGRect(x: 0, y: 0, width: width, height: bounds.height)
+        sweep.cornerRadius = radius
+        // The model position sits part-way along, so a still picture (a snapshot) shows the sweep mid-run.
+        sweep.position = CGPoint(x: moving ? bounds.width * 0.45 : width / 2, y: bounds.midY)
+        CATransaction.commit()
+        colors()
+        sweep.removeAnimation(forKey: "sweep")
+        guard moving, bounds.width > 0 else { return }
+        let animation = CABasicAnimation(keyPath: "position.x")
+        animation.fromValue = -width / 2
+        animation.toValue = bounds.width + width / 2
+        animation.duration = Self.period
+        animation.repeatCount = .infinity
+        animation.timingFunction = CAMediaTimingFunction(name: .linear)
+        animation.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        // In step with every other bar, wherever it appears.
+        animation.beginTime = CACurrentMediaTime() - CACurrentMediaTime().truncatingRemainder(dividingBy: Self.period)
+        sweep.add(animation, forKey: "sweep")
+    }
+
+    override func viewDidChangeEffectiveAppearance() { colors() }
+
+    private func colors() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            // Relative to the text colour, so the track shows on glass, fills and solid backgrounds alike.
+            track.backgroundColor = NSColor.labelColor.withAlphaComponent(0.1).cgColor
+            sweep.backgroundColor = NSColor(Theme.accent).withAlphaComponent(running ? 1 : 0.35).cgColor
+            CATransaction.commit()
         }
-        .frame(height: 3)
-        .accessibilityHidden(true)
     }
 }
 
