@@ -73,7 +73,7 @@ enum FeatureSnapshots {
     }
 
     /// Steps that drive the main window (select a person, open a prep note…) and photograph it.
-    static var steps: [(URL) async -> Void] { [choosePersonStep, openPrepStep, trashOldest] }
+    static var steps: [(URL) async -> Void] { [choosePersonStep, openPrepStep, trashOldest, onboardingStep, sampleStep] }
 
     /// Made-up upcoming meetings for Up next.
     static let demoEvents: [CalendarEvent] = {
@@ -108,6 +108,33 @@ enum FeatureSnapshots {
         draw(window, to: folder.appendingPathComponent("features-people-filter.png"))
         NotificationCenter.default.post(name: choosePerson, object: nil)
         await pause(0.8)
+    }
+
+    /// Onboarding's permissions and done pages, hosted in an ordinary window (no screen-wide blur).
+    static func onboardingStep(_ folder: URL) async {
+        for step in [OnboardingView.Step.permissions, .done] {
+            let flow = OnboardingFlow()
+            flow.step = step
+            flow.consent = true
+            let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 900, height: 720), styleMask: [.titled], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = NSHostingView(rootView: OnboardingView(model: .shared, flow: flow, finish: {}).background(Theme.canvas))
+            window.orderFront(nil)
+            await pause(1.6)
+            draw(window, to: folder.appendingPathComponent("features-onboarding-\(step == .done ? "done" : "permissions").png"))
+            window.close()
+        }
+    }
+
+    /// The sample Meeting onboarding ends on, open in the main window.
+    static func sampleStep(_ folder: URL) async {
+        guard let store = demoStore, let window = mainWindow,
+              let sample = try? SampleMeeting.install(in: store, notesFolder: AppModel.shared.settings.load().notesFolder) else { return }
+        AppModel.shared.objectWillChange.send()
+        await pause(0.8)
+        AppModel.shared.selection = sample.id
+        await pause(1.5)
+        draw(window, to: folder.appendingPathComponent("features-sample-meeting.png"))
     }
 
     static var mainWindow: NSWindow? {

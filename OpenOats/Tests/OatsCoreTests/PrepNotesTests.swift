@@ -69,3 +69,36 @@ import Testing
         #expect(ws.store.preps().isEmpty)
     }
 }
+
+/// Onboarding's sample Meeting: an ordinary, deletable Meeting with made-up content.
+@Suite final class SampleMeetingTests: Sendable {
+    let ws = Workspace()
+    deinit { try? FileManager.default.removeItem(at: ws.root) }
+
+    @Test func installsOnceAsAnOrdinaryFinishedMeeting() throws {
+        let folder = try SampleMeeting.install(in: ws.store, notesFolder: ws.notesFolder, now: Workspace.start)
+        #expect(try SampleMeeting.install(in: ws.store, notesFolder: ws.notesFolder).id == folder.id)
+        let entries = ws.store.entries(notesFolder: ws.notesFolder)
+        #expect(entries.count == 1)
+        #expect(entries[0].title == SampleMeeting.title)
+        #expect(entries[0].state == .done)
+        let text = MeetingText(markdown: try String(contentsOf: try #require(entries[0].meetingFile), encoding: .utf8))
+        #expect(text.participants == ["Jane Cooper", "Marcus Lee"])
+        #expect(text.actionItems.count == 2)
+        #expect(text.lines.count == 8)
+        #expect(PeopleIndex.build(entries).map(\.name) == ["Jane Cooper", "Marcus Lee"])
+    }
+
+    @Test func itCanBeTrashedLikeAnyOther() throws {
+        try SampleMeeting.install(in: ws.store, notesFolder: ws.notesFolder)
+        let entry = try #require(ws.store.entries(notesFolder: ws.notesFolder).first)
+        let trash = ws.root.appendingPathComponent("Trash")
+        try ws.store.trash(entry) { url in
+            try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: true)
+            let to = trash.appendingPathComponent(url.lastPathComponent)
+            try FileManager.default.moveItem(at: url, to: to)
+            return to
+        }
+        #expect(ws.store.entries(notesFolder: ws.notesFolder).isEmpty)
+    }
+}
