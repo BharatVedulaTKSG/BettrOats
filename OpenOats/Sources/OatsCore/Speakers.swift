@@ -170,7 +170,12 @@ public struct VoiceBook: Codable, Sendable, Equatable {
     public init() {}
 
     public static var defaultURL: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        // A stand-in Meetings root (`OATS_MEETINGS_DIR`: demos, snapshots, UI tests) gets its own voices beside it, so
+        // the real remembered names never show there.
+        if let root = ProcessInfo.processInfo.environment["OATS_MEETINGS_DIR"] {
+            return URL(fileURLWithPath: root).deletingLastPathComponent().appendingPathComponent("Voices.json")
+        }
+        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("OpenOats/Voices.json")
     }
 
