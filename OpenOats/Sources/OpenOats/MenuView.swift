@@ -9,6 +9,7 @@ struct MenuView: View {
     @ObservedObject var model: AppModel
     @ObservedObject private var settings = SettingsModel.shared
     @ObservedObject private var live = LiveSession.shared
+    @ObservedObject private var upNext = UpNextModel.shared
     @Environment(\.dismiss) private var dismiss
     /// The panel is key exactly while it is open (it closes when it loses focus); `onDisappear` doesn't fire on close.
     /// The meters, timer and Processing sweep only run while it is.
@@ -20,8 +21,7 @@ struct MenuView: View {
     var body: some View {
         MenuPanel(state: state, actions: actions, visible: active == .key,
                   liveTranscript: $settings.settings.liveTranscript,
-                  liveDisplay: $settings.settings.liveDisplay,
-                  askToRecord: $settings.settings.askToRecordCalls)
+                  liveDisplay: $settings.settings.liveDisplay)
             // The panel's window keeps the height it first had: after a recording (taller) the idle panel floated in
             // the middle of it, cut off top and bottom. Fit it to the content after every change, top edge kept.
             .background(FitWindowToContent())
@@ -35,6 +35,7 @@ struct MenuView: View {
         let fresh = model.store.entries(notesFolder: model.settings.load().notesFolder)
         if fresh != entries { entries = fresh }
         mic = AVCaptureDevice.authorizationStatus(for: .audio)
+        upNext.refresh() // the calendar, if access was already given; nothing is asked for here
     }
 
     private var state: MenuPanel.State {
@@ -53,7 +54,8 @@ struct MenuView: View {
         }
         state.queue = model.queue.map { .init(id: $0.id, label: $0.label, active: $0.id == model.processingID) }
         state.attention = entries.filter(\.needsAttention)
-        state.recent = Array(entries.filter { $0.state == .done || $0.state == .interrupted }.prefix(4))
+        state.recent = Array(entries.filter { $0.state == .done || $0.state == .interrupted }.prefix(3))
+        state.upNext = upNext.events.first { $0.start < Date() || Calendar.current.isDateInToday($0.start) }
         state.live = .init(running: live.running, paused: live.paused, problem: live.problem)
         state.updates = Updater.enabled
         return state
@@ -69,8 +71,17 @@ struct MenuView: View {
             setup: { act { Dock.show(); OnboardingPanel.shared.show() } },
             allowMic: { act { NSWorkspace.shared.open(SettingsModel.microphoneSettings) } },
             open: { id in act { model.selection = id; AppActions.openMainWindow() } },
+            prepare: { event in act {
+                AppActions.openMainWindow()
+                // The Meetings window opens an event's prep notes on this; give a window that is just opening a moment.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                    NotificationCenter.default.post(name: FeatureSnapshots.openPrep, object: event)
+                }
+            } },
+            join: { url in act { NSWorkspace.shared.open(url) } },
             openMeetings: { act { AppActions.openMainWindow() } },
             openSettings: { act { AppActions.openSettings() } },
+            liveSettings: { act { settings.settingsTab = .live; AppActions.openSettings() } },
             openLiveWindow: { act { AppActions.openLiveWindow() } },
             checkForUpdates: { act { Updater.shared.check() } },
             about: { act { AppActions.openAbout() } },
@@ -88,9 +99,11 @@ private extension MeetingEntry {
     var problem: String? { if case let .needsAttention(reason) = state { reason } else { nil } }
 }
 
-/// The panel itself, in the style of Control Center on Liquid Glass. One hero per state, and one primary action in it:
-/// Continue Setup, Allow Microphone, the Record tile, or Stop. Below it the switches, the Processing queue, recent
-/// Meetings, and a footer of glass buttons. Glass tiles become solid with Reduce Transparency (and in snapshots).
+/// The panel itself, laid out like a system menu: the panel window is the (system) glass, and what's inside it uses
+/// the system fills, not glass of its own, so nothing is glass on glass. One hero per state, with one primary action:
+/// Continue Setup, Open Privacy Settings, the Record row, or Stop. Below it rows for what needs you (a Meeting that
+/// needs attention, the next meeting on your calendar), the Processing queue and three recent Meetings, and a
+/// footer: Meetings, the Live Transcript switch (right-click for where it shows), Settings and a ⋯ menu.
 struct MenuPanel: View {
     struct State {
         /// What has to happen before recording makes sense.
@@ -120,6 +133,7 @@ struct MenuPanel: View {
         var queue: [Queued] = []
         var attention: [MeetingEntry] = []
         var recent: [MeetingEntry] = []
+        var upNext: CalendarEvent?
         var live = Live()
         var updates = true
     }
@@ -130,15 +144,19 @@ struct MenuPanel: View {
         var setup: @MainActor () -> Void
         var allowMic: @MainActor () -> Void
         var open: @MainActor (String) -> Void
+        var prepare: @MainActor (CalendarEvent) -> Void
+        var join: @MainActor (URL) -> Void
         var openMeetings: @MainActor () -> Void
         var openSettings: @MainActor () -> Void
+        var liveSettings: @MainActor () -> Void
         var openLiveWindow: @MainActor () -> Void
         var checkForUpdates: @MainActor () -> Void
         var about: @MainActor () -> Void
         var quit: @MainActor () -> Void
 
-        static let none = Actions(record: {}, stop: {}, setup: {}, allowMic: {}, open: { _ in }, openMeetings: {},
-                                  openSettings: {}, openLiveWindow: {}, checkForUpdates: {}, about: {}, quit: {})
+        static let none = Actions(record: {}, stop: {}, setup: {}, allowMic: {}, open: { _ in }, prepare: { _ in }, join: { _ in },
+                                  openMeetings: {}, openSettings: {}, liveSettings: {}, openLiveWindow: {}, checkForUpdates: {},
+                                  about: {}, quit: {})
     }
 
     let state: State
@@ -147,38 +165,58 @@ struct MenuPanel: View {
     let visible: Bool
     @Binding var liveTranscript: Bool
     @Binding var liveDisplay: LiveDisplay
-    @Binding var askToRecord: Bool
-    @Namespace private var glass
 
-    private static let width: CGFloat = 340
-    private static let heroRadius: CGFloat = 22
-    private static let tileRadius: CGFloat = 18
+    private static let width: CGFloat = 320
+    /// Rows and cards sit `inset` in from the panel's edge; their corners follow the panel's.
+    private static let inset = Theme.s2
+    private static let radius = Theme.r2
+
+    /// Between recordings, after setup: the rows below the hero.
+    private var lists: Bool { state.recording == nil && state.gate != .setup }
 
     var body: some View {
-        // Small blend distance: tiles and buttons sit 8–12 pt apart and should stay separate; the hero morphs by ID.
-        GlassEffectContainer(spacing: Theme.s1) {
-            VStack(spacing: Theme.s3) {
-                hero
-                if state.recording == nil, state.gate != .setup, let first = state.attention.first {
-                    attention(first).transition(Theme.rise)
+        let rows = lists && (state.attention.first != nil || state.upNext != nil)
+        let queued = !state.queue.isEmpty
+        let recents = lists && !state.recent.isEmpty
+        // The hero is a card while recording and when something blocks recording; under a card, space, not a line.
+        let card = state.recording != nil || state.gate != .none
+        VStack(alignment: .leading, spacing: 0) {
+            hero
+            if rows {
+                separator(afterCard: card)
+                VStack(spacing: 0) {
+                    if let first = state.attention.first { attentionRow(first) }
+                    if let event = state.upNext { upNextRow(event) }
                 }
-                if state.gate != .setup { controls }
-                if !state.queue.isEmpty { queue.transition(Theme.rise) }
-                if state.recording == nil, state.gate != .setup, !state.recent.isEmpty { recent.transition(Theme.rise) }
-                footer
+                .transition(Theme.rise)
             }
-            .padding(Theme.s3)
+            if queued {
+                separator(afterCard: card && !rows)
+                queue.transition(Theme.rise)
+            }
+            if recents {
+                separator(afterCard: card && !rows && !queued)
+                recent.transition(Theme.rise)
+            }
+            separator(afterCard: card && !rows && !queued && !recents)
+            footer
         }
+        .padding(Self.inset)
         .frame(width: Self.width)
         .fixedSize(horizontal: false, vertical: true)
         .animation(Theme.gentle, value: state.recording == nil)
         .animation(Theme.gentle, value: state.gate)
         .animation(Theme.gentle, value: state.queue)
         .animation(Theme.gentle, value: state.attention.map(\.id))
+        .animation(Theme.gentle, value: state.upNext)
         .animation(Theme.gentle, value: state.recording?.lowDisk == nil)
         .animation(Theme.gentle, value: state.recording?.muted)
         .animation(Theme.gentle, value: state.recording?.title)
-        .animation(Theme.gentle, value: liveTranscript)
+        .animation(Theme.gentle, value: state.live)
+    }
+
+    @ViewBuilder private func separator(afterCard: Bool) -> some View {
+        if afterCard { Color.clear.frame(height: Theme.s2) } else { MenuDivider() }
     }
 
     // MARK: Hero
@@ -190,45 +228,45 @@ struct MenuPanel: View {
             switch state.gate {
             case .setup: setupCard.transition(Theme.rise)
             case .micDenied: micCard.transition(Theme.rise)
-            case .none: recordTile.transition(Theme.rise)
+            case .none: recordRow.transition(Theme.rise)
             }
         }
     }
 
     private var recordTitle: String { state.callName.map { "Record \($0) Call" } ?? "Start Recording" }
 
-    private var recordTile: some View {
+    private var recordDetail: String {
+        if let call = state.callName { return "\(call) is on a call" }
+        if !state.queue.isEmpty { return state.queue.count == 1 ? "A Meeting is processing" : "\(state.queue.count) Meetings processing" }
+        return "Ready when you are"
+    }
+
+    private var recordRow: some View {
         Button(action: actions.record) {
             HStack(spacing: Theme.s3) {
                 RecordGlyph()
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(recordTitle).font(Theme.heading).foregroundStyle(.primary).lineLimit(1)
-                    Text(state.callName.map { "\($0) is on a call" }
-                        ?? (state.queue.isEmpty ? "Ready when you are"
-                            : state.queue.count == 1 ? "A Meeting is processing" : "\(state.queue.count) Meetings processing"))
-                        .font(Theme.meta).foregroundStyle(.secondary).lineLimit(1)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(recordTitle).font(Theme.reading.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
+                    Text(recordDetail).font(Theme.meta).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: Theme.s2)
-                if let key = state.hotkey { Keycap(key) }
+                // The shortcut as a menu shows one: plain and quiet.
+                if let key = state.hotkey { Text(key).font(Theme.ui).foregroundStyle(.tertiary).accessibilityHidden(true) }
             }
-            .padding(Theme.s3)
-            .contentShape(.rect(cornerRadius: Self.heroRadius, style: .continuous))
         }
-        .buttonStyle(TileButtonStyle())
-        .glassTile(radius: Self.heroRadius, tint: state.callName == nil ? nil : Theme.recording.opacity(0.14),
-                   interactive: true, id: "hero", in: glass)
+        .buttonStyle(MenuRowStyle(vertical: Theme.s2))
         .accessibilityLabel(recordTitle)
         .accessibilityHint(state.hotkey.map { "Shortcut \($0)" } ?? "")
     }
 
     private func recordingCard(_ recording: State.Recording) -> some View {
         VStack(alignment: .leading, spacing: Theme.s3) {
-            VStack(alignment: .leading, spacing: Theme.s1) {
+            VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     PulsingDot(running: visible)
-                    Text("Recording").font(Theme.eyebrow).textCase(.uppercase).tracking(0.5).foregroundStyle(Theme.recording)
+                    Text("Recording").font(Theme.eyebrow).foregroundStyle(Theme.recording)
                     Spacer(minLength: Theme.s2)
-                    if let key = state.hotkey { Keycap(key) }
+                    if let key = state.hotkey { Text(key).font(Theme.meta).foregroundStyle(.tertiary).accessibilityHidden(true) }
                 }
                 Text(recording.title)
                     .font(Theme.uiStrong).foregroundStyle(.primary)
@@ -244,11 +282,9 @@ struct MenuPanel: View {
                 .accessibilityLabel("Elapsed time")
                 Spacer(minLength: 0)
                 Button(action: actions.stop) {
-                    Image(systemName: "stop.fill").font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.onFill).frame(width: 30, height: 30)
+                    Image(systemName: "stop.fill").font(.system(size: 14, weight: .bold))
                 }
-                .buttonStyle(PanelButtonStyle(prominent: true, circle: true))
-                .tint(Theme.recording)
-                .controlSize(.large)
+                .buttonStyle(StopButtonStyle())
                 .accessibilityLabel("Stop Recording")
                 .accessibilityHint(state.hotkey.map { "Shortcut \($0)" } ?? "")
                 .help("Stop Recording")
@@ -263,12 +299,15 @@ struct MenuPanel: View {
             }
             if let free = recording.lowDisk {
                 PanelNotice(icon: "exclamationmark.triangle.fill",
-                       text: "Low disk space: \(ByteCountFormatter.string(fromByteCount: free, countStyle: .file)) free. Recording stops below 200 MB.")
+                            text: "Low disk space: \(ByteCountFormatter.string(fromByteCount: free, countStyle: .file)) free. Recording stops below 200 MB.")
                     .transition(Theme.rise)
             }
+            if let problem = state.live.problem {
+                PanelNotice(icon: "captions.bubble", text: problem).transition(Theme.rise)
+            }
         }
-        .padding(Theme.s4)
-        .glassTile(radius: Self.heroRadius, id: "hero", in: glass)
+        .padding(Theme.s3)
+        .background(RoundedRectangle(cornerRadius: Self.radius, style: .continuous).fill(.fill.quaternary))
     }
 
     static func elapsed(since start: Date, now: Date = Date()) -> String {
@@ -277,135 +316,99 @@ struct MenuPanel: View {
     }
 
     private var setupCard: some View {
-        GateCard(icon: AnyView(OatLeaves().fill(Theme.accent).frame(width: 24, height: 24)), tint: Theme.accent,
+        GateCard(icon: AnyView(OatLeaves().fill(Theme.accent).frame(width: 22, height: 22)), tint: Theme.accent,
                  title: "Finish Setting Up",
                  message: "Choose how BettrOats transcribes, and let it hear your calls.") {
-            Button(action: actions.setup) { Text("Continue Setup").foregroundStyle(Theme.onFill).frame(maxWidth: .infinity) }
-                .buttonStyle(PanelButtonStyle(prominent: true))
-                .tint(Theme.accent)
-                .controlSize(.large)
+            Button(action: actions.setup) { Text("Continue Setup").frame(maxWidth: .infinity) }
+                .buttonStyle(FillButtonStyle(prominent: true))
         }
-        .glassTile(radius: Self.heroRadius, id: "hero", in: glass)
     }
 
     private var micCard: some View {
-        GateCard(icon: AnyView(Image(systemName: "mic.slash.fill").font(.system(size: 18, weight: .semibold))
+        GateCard(icon: AnyView(Image(systemName: "mic.slash.fill").font(.system(size: 16, weight: .semibold))
                          .foregroundStyle(Theme.attention)),
                  tint: Theme.attention,
                  title: "Microphone Is Off",
                  message: "Turn on BettrOats in Privacy & Security › Microphone to record your side of the call.") {
             VStack(spacing: Theme.s1) {
-                Button(action: actions.allowMic) {
-                    Text("Open Privacy Settings").foregroundStyle(Theme.onFill).frame(maxWidth: .infinity)
-                }
-                .buttonStyle(PanelButtonStyle(prominent: true))
-                .tint(Theme.accent)
-                .controlSize(.large)
+                Button(action: actions.allowMic) { Text("Open Privacy Settings").frame(maxWidth: .infinity) }
+                    .buttonStyle(FillButtonStyle(prominent: true))
                 Button("Record Without Microphone", action: actions.record)
                     .buttonStyle(.plain).font(Theme.meta).foregroundStyle(.secondary)
                     .padding(.vertical, Theme.s1)
             }
         }
-        .glassTile(radius: Self.heroRadius, id: "hero", in: glass)
     }
 
-    // MARK: Sections
+    // MARK: Rows
 
-    private func attention(_ first: MeetingEntry) -> some View {
+    private func attentionRow(_ first: MeetingEntry) -> some View {
         let count = state.attention.count
-        return HStack(alignment: .center, spacing: Theme.s3) {
-            Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 15)).foregroundStyle(Theme.attention)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(count == 1 ? first.title : "\(count) Meetings need attention")
-                    .font(Theme.uiStrong).foregroundStyle(.primary).lineLimit(1)
-                Text(count == 1 ? (first.problem ?? "Processing didn't finish.") : "Latest: \(first.title)")
-                    .font(Theme.meta).foregroundStyle(.secondary).lineLimit(2).fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 0)
-            Button("Review") { actions.open(first.id) }
-                .buttonStyle(PanelButtonStyle())
-                .accessibilityLabel(count == 1 ? "Review \(first.title)" : "Review \(count) Meetings")
-        }
-        .padding(Theme.s3)
-        .accessibilityElement(children: .combine)
-        .glassTile(radius: Self.tileRadius, tint: Theme.attention.opacity(0.16))
-    }
-
-    private var liveDetail: String {
-        if state.live.paused { return "Paused" }
-        guard liveTranscript else { return "Off" }
-        return switch liveDisplay {
-        case .subtitles: "As subtitles"
-        case .notch: "In the notch"
-        case .window: "In a window"
-        }
-    }
-
-    /// The switches: Live Transcript (with where it shows, while recording) and, between recordings, Ask to Record.
-    private var controls: some View {
-        VStack(alignment: .leading, spacing: Theme.s2) {
-            SwitchRow(title: "Live Transcript", icon: "captions.bubble.fill", detail: liveDetail, isOn: $liveTranscript)
-                .accessibilityIdentifier("menu.liveTranscript")
-            if state.recording != nil {
-                HStack(spacing: Theme.s2) {
-                    Picker("Show live transcript", selection: $liveDisplay) {
-                        Text("Subtitles").tag(LiveDisplay.subtitles)
-                        Text("Notch").tag(LiveDisplay.notch)
-                        Text("Window").tag(LiveDisplay.window)
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .disabled(!liveTranscript)
-                    if state.live.running || state.live.paused {
-                        Button(action: actions.openLiveWindow) {
-                            Image(systemName: "macwindow.on.rectangle").font(.system(size: 13, weight: .medium)).frame(width: 18, height: 18)
-                        }
-                        .buttonStyle(PanelButtonStyle(circle: true))
-                        .keyboardShortcut("l")
-                        .help("Show Live Transcript Window (⌘L)")
-                        .accessibilityLabel("Show Live Transcript Window")
-                    }
-                }
-                .transition(Theme.rise)
-                if let problem = state.live.problem {
-                    PanelNotice(icon: "exclamationmark.triangle.fill", text: problem).transition(Theme.rise)
-                }
-            } else {
-                Divider().padding(.leading, SwitchRow.iconSize + Theme.s3)
-                SwitchRow(title: "Ask to Record Calls", icon: "phone.badge.waveform.fill",
-                          detail: askToRecord ? "When a call starts" : "Off", isOn: $askToRecord)
-                    .accessibilityIdentifier("menu.askToRecordCalls")
+        return Button { actions.open(first.id) } label: {
+            RowLabel(icon: "exclamationmark.triangle.fill", iconStyle: AnyShapeStyle(Theme.attention),
+                     title: count == 1 ? first.title : "\(count) Meetings need attention",
+                     detail: count == 1 ? (first.problem ?? "Processing didn't finish.") : "Latest: \(first.title)") {
+                Text("Review").font(Theme.meta).foregroundStyle(.secondary)
             }
         }
-        .padding(Theme.s3)
-        .glassTile(radius: Self.tileRadius)
+        .buttonStyle(MenuRowStyle())
+        .help("Open it in Meetings to retry or fix it")
+    }
+
+    private func upNextRow(_ event: CalendarEvent) -> some View {
+        let joinable = event.callLink != nil && event.start.timeIntervalSinceNow < 15 * 60
+        return Button { actions.prepare(event) } label: {
+            RowLabel(icon: "calendar", iconStyle: AnyShapeStyle(.secondary), title: event.title,
+                     detail: "Up next · \(Self.starts(event.start))") {
+                // Room for Join, drawn over the row so it isn't a button inside a button.
+                if joinable { Color.clear.frame(width: 52, height: 1) }
+            }
+        }
+        .buttonStyle(MenuRowStyle())
+        .overlay(alignment: .trailing) {
+            if joinable, let link = event.callLink {
+                Button("Join") { actions.join(link) }
+                    .buttonStyle(FillButtonStyle(prominent: true, small: true))
+                    .padding(.trailing, Theme.s2)
+                    .help(link.host ?? "Join the call")
+            }
+        }
+        .help("Up next on your calendar. Click to write prep notes; they become the Meeting's notes when you record it.")
+    }
+
+    /// "Now", "in 12 min", "3:30 PM".
+    static func starts(_ start: Date, now: Date = Date()) -> String {
+        let minutes = Int((start.timeIntervalSince(now) / 60).rounded(.up))
+        if minutes <= 0 { return "Now" }
+        if minutes < 60 { return "in \(minutes) min" }
+        return start.formatted(date: .omitted, time: .shortened)
     }
 
     private var queue: some View {
-        VStack(alignment: .leading, spacing: Theme.s3) {
-            SectionHeader(title: "Processing", count: state.queue.count)
+        VStack(alignment: .leading, spacing: 0) {
+            SectionHeader(title: "Processing")
             ForEach(state.queue) { meeting in
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: Theme.s2) {
-                        Text(meeting.label).font(Theme.ui).foregroundStyle(.primary).lineLimit(1).truncationMode(.tail)
-                        Spacer(minLength: Theme.s2)
-                        Text(meeting.active ? "Processing" : "Waiting").font(Theme.meta)
-                            .foregroundStyle(meeting.active ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(.tertiary))
+                Button { actions.open(meeting.id) } label: {
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(spacing: Theme.s2) {
+                            Text(meeting.label).font(Theme.ui).foregroundStyle(.primary).lineLimit(1).truncationMode(.tail)
+                            Spacer(minLength: Theme.s2)
+                            Text(meeting.active ? "Processing" : "Waiting").font(Theme.meta)
+                                .foregroundStyle(meeting.active ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(.tertiary))
+                        }
+                        if meeting.active { ProcessingBar(running: visible) }
                     }
-                    if meeting.active { ProcessingBar(running: visible) }
                 }
+                .buttonStyle(MenuRowStyle())
                 .accessibilityElement(children: .combine)
                 .transition(Theme.rise)
             }
         }
-        .padding(Theme.s3)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .glassTile(radius: Self.tileRadius)
     }
 
     private var recent: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SectionHeader(title: "Recent").padding(.horizontal, Theme.s2).padding(.top, Theme.s1).padding(.bottom, 6)
+            SectionHeader(title: "Recent")
             ForEach(state.recent) { entry in
                 Button { actions.open(entry.id) } label: {
                     HStack(spacing: Theme.s2) {
@@ -416,14 +419,12 @@ struct MenuPanel: View {
                         Text(Self.when(entry.date)).font(Theme.meta).monospacedDigit().foregroundStyle(.secondary)
                     }
                 }
-                .buttonStyle(RowButtonStyle())
+                .buttonStyle(MenuRowStyle())
                 .help(entry.minutes.map { "\(entry.date.formatted(date: .complete, time: .shortened)), \($0) min" }
                     ?? entry.date.formatted(date: .complete, time: .shortened))
                 .accessibilityLabel("\(entry.title), \(entry.date.formatted(date: .abbreviated, time: .shortened))")
             }
         }
-        .padding(Theme.s2)
-        .glassTile(radius: Self.tileRadius)
     }
 
     /// "9:41 AM" today, then "Yesterday", the weekday within a week, else "Dec 3".
@@ -439,6 +440,16 @@ struct MenuPanel: View {
 
     // MARK: Footer
 
+    private var liveHelp: String {
+        let place = switch liveDisplay {
+        case .subtitles: "as subtitles"
+        case .notch: "in the notch"
+        case .window: "in a window"
+        }
+        let now = state.live.paused ? "paused" : liveTranscript ? "on, \(place)" : "off"
+        return "Live Transcript: \(now). Click to turn it \(liveTranscript ? "off" : "on"); right-click to choose where it shows."
+    }
+
     private var footer: some View {
         HStack(spacing: Theme.s2) {
             Button(action: actions.openMeetings) {
@@ -446,23 +457,98 @@ struct MenuPanel: View {
                     Image(systemName: "list.bullet.rectangle")
                     Text("Meetings")
                 }
-                .font(Theme.ui.weight(.medium))
             }
-            .fixedSize()
-            .buttonStyle(PanelButtonStyle())
-            .controlSize(.large)
+            .buttonStyle(FillButtonStyle())
             .keyboardShortcut("o")
             .help("Meetings (⌘O)")
+            Button { liveTranscript.toggle() } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: liveTranscript ? "captions.bubble.fill" : "captions.bubble")
+                    Text("Live")
+                }
+            }
+            .buttonStyle(FillButtonStyle(on: liveTranscript))
+            .overlay(alignment: .topTrailing) {
+                // The live transcript stopped with a problem: a dot, and the problem itself in the recording card.
+                if state.live.problem != nil {
+                    Circle().fill(Theme.attention).frame(width: 7, height: 7).offset(x: -2, y: 2).accessibilityHidden(true)
+                }
+            }
+            .contextMenu {
+                Picker("Show Live Transcript", selection: $liveDisplay) {
+                    Label("As Subtitles", systemImage: "captions.bubble").tag(LiveDisplay.subtitles)
+                    Label("In the Notch", systemImage: "rectangle.topthird.inset.filled").tag(LiveDisplay.notch)
+                    Label("In a Window", systemImage: "macwindow").tag(LiveDisplay.window)
+                }
+                .pickerStyle(.inline)
+                Divider()
+                if state.live.running || state.live.paused {
+                    Button("Show Live Transcript Window", action: actions.openLiveWindow)
+                }
+                Button("Live Transcript Settings…", action: actions.liveSettings)
+            }
+            .help(liveHelp)
+            .accessibilityLabel("Live Transcript")
+            .accessibilityValue(state.live.paused ? "Paused" : liveTranscript ? "On" : "Off")
+            .accessibilityAddTraits(liveTranscript ? [.isToggle, .isSelected] : .isToggle)
+            .accessibilityIdentifier("menu.liveTranscript")
             Spacer(minLength: 0)
-            FooterIcon(title: "About BettrOats", icon: "info.circle", action: actions.about)
-            FooterIcon(title: "Settings", icon: "gearshape", key: ",", action: actions.openSettings)
-            if state.updates { FooterIcon(title: "Check for Updates", icon: "arrow.down.circle", action: actions.checkForUpdates) }
-            FooterIcon(title: "Quit BettrOats", icon: "power", key: "q", action: actions.quit)
+            Button(action: actions.openSettings) { Image(systemName: "gearshape") }
+                .buttonStyle(FillButtonStyle(circle: true))
+                .keyboardShortcut(",")
+                .help("Settings (⌘,)")
+                .accessibilityLabel("Settings")
+            Menu {
+                Button("About BettrOats", action: actions.about)
+                if state.updates { Button("Check for Updates…", action: actions.checkForUpdates) }
+                Divider()
+                Button("Quit BettrOats", action: actions.quit)
+            } label: {
+                Image(systemName: "ellipsis")
+            }
+            .menuStyle(.button)
+            .menuIndicator(.hidden)
+            .buttonStyle(FillButtonStyle(circle: true))
+            .help("More")
+            .accessibilityLabel("More")
+        }
+        .background {
+            // Shortcuts whose buttons live in menus: Quit, and the live transcript's window.
+            HiddenShortcut(key: "q", action: actions.quit)
+            if state.live.running || state.live.paused { HiddenShortcut(key: "l", action: actions.openLiveWindow) }
         }
     }
 }
 
 // MARK: Parts
+
+/// A separator between sections, inset like a menu's.
+private struct MenuDivider: View {
+    var body: some View {
+        Divider().padding(.horizontal, Theme.s2).padding(.vertical, 5)
+    }
+}
+
+/// A row's content: an icon, a title over a detail line, and something at the end.
+private struct RowLabel<Trailing: View>: View {
+    let icon: String
+    let iconStyle: AnyShapeStyle
+    let title: String
+    let detail: String
+    @ViewBuilder let trailing: Trailing
+
+    var body: some View {
+        HStack(spacing: Theme.s2) {
+            Image(systemName: icon).font(.system(size: 13)).foregroundStyle(iconStyle).frame(width: 16)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(Theme.ui).foregroundStyle(.primary).lineLimit(1).truncationMode(.tail)
+                Text(detail).font(Theme.meta).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
+            }
+            Spacer(minLength: Theme.s2)
+            trailing
+        }
+    }
+}
 
 /// The hero for a state that blocks recording: an icon in a tinted circle, a title, why, and the one way forward.
 private struct GateCard<Actions: View>: View {
@@ -473,16 +559,16 @@ private struct GateCard<Actions: View>: View {
     @ViewBuilder let actions: Actions
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Theme.s4) {
+        VStack(alignment: .leading, spacing: Theme.s3) {
             HStack(alignment: .top, spacing: Theme.s3) {
                 ZStack {
                     Circle().fill(tint.opacity(0.16))
                     icon
                 }
-                .frame(width: 44, height: 44)
+                .frame(width: 36, height: 36)
                 .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(Theme.heading).foregroundStyle(.primary)
+                    Text(title).font(Theme.uiStrong).foregroundStyle(.primary)
                     Text(message).font(Theme.meta).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
@@ -490,58 +576,19 @@ private struct GateCard<Actions: View>: View {
             .accessibilityElement(children: .combine)
             actions
         }
-        .padding(Theme.s4)
+        .padding(Theme.s3)
+        .background(RoundedRectangle(cornerRadius: Theme.r2, style: .continuous).fill(.fill.quaternary))
     }
 }
 
-/// A Control Center switch row: an icon in a circle that fills with the accent when on, a title and a state line,
-/// and the switch. Clicking the row toggles too.
-private struct SwitchRow: View {
-    static let iconSize: CGFloat = 30
-    let title: String
-    let icon: String
-    let detail: String
-    @Binding var isOn: Bool
-
-    var body: some View {
-        HStack(spacing: Theme.s3) {
-            HStack(spacing: Theme.s3) {
-                ZStack {
-                    Circle().fill(isOn ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(.quaternary))
-                    Image(systemName: icon).font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(isOn ? AnyShapeStyle(Theme.onFill) : AnyShapeStyle(.primary))
-                }
-                .frame(width: Self.iconSize, height: Self.iconSize)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(title).font(Theme.uiStrong).foregroundStyle(.primary).lineLimit(1)
-                    Text(detail).font(Theme.caption).foregroundStyle(.secondary).lineLimit(1).contentTransition(.opacity)
-                }
-                Spacer(minLength: 0)
-            }
-            .contentShape(Rectangle())
-            .onTapGesture { isOn.toggle() }
-            .accessibilityHidden(true)
-            Toggle(title, isOn: $isOn)
-                .toggleStyle(.switch)
-                .labelsHidden()
-                .controlSize(.small)
-                .accessibilityValue(isOn ? "On, \(detail)" : "Off")
-        }
-        .animation(Theme.snappy, value: isOn)
-    }
-}
-
-/// A small eyebrow heading, with a count when there is more than one.
+/// A small heading over a list, as a menu has one.
 private struct SectionHeader: View {
     let title: String
-    var count = 0
 
     var body: some View {
-        HStack(spacing: Theme.s1) {
-            Text(title).font(Theme.eyebrow).textCase(.uppercase).tracking(0.5).foregroundStyle(.secondary)
-            if count > 1 { Text("\(count)").font(Theme.eyebrow).monospacedDigit().foregroundStyle(.tertiary) }
-        }
-        .accessibilityAddTraits(.isHeader)
+        Text(title).font(Theme.eyebrow).foregroundStyle(.secondary)
+            .padding(.horizontal, Theme.s2).padding(.top, 2).padding(.bottom, 3)
+            .accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -561,48 +608,24 @@ private struct PanelNotice: View {
     }
 }
 
-/// The global shortcut, as a key cap.
-private struct Keycap: View {
-    let text: String
-    init(_ text: String) { self.text = text }
-
-    var body: some View {
-        Text(text)
-            .font(.system(size: 11, weight: .medium))
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 6).padding(.vertical, 2)
-            .background(Capsule().fill(.quaternary))
-            .accessibilityHidden(true)
-    }
-}
-
-/// A round glass icon button in the footer, with its keyboard shortcut.
-private struct FooterIcon: View {
-    let title: String
-    let icon: String
-    var key: KeyEquivalent?
+/// A keyboard shortcut with no button of its own on screen.
+private struct HiddenShortcut: View {
+    let key: KeyEquivalent
     let action: @MainActor () -> Void
 
     var body: some View {
-        Button(action: action) {
-            Image(systemName: icon).font(.system(size: 14, weight: .medium)).frame(width: 18, height: 18)
-        }
-        .buttonStyle(PanelButtonStyle(circle: true))
-        .controlSize(.large)
-        .keyboardShortcut(key.map { KeyboardShortcut($0) })
-        .help(key.map { "\(title) (⌘\(String($0.character).uppercased()))" } ?? title)
-        .accessibilityLabel(title)
+        Button("", action: action).keyboardShortcut(key).frame(width: 0, height: 0).opacity(0).accessibilityHidden(true)
     }
 }
 
-/// The Record glyph: a red dot on white, like Voice Memos.
+/// The Record glyph: a red dot in a grey circle, like Control Center's buttons.
 private struct RecordGlyph: View {
     var body: some View {
         ZStack {
-            Circle().fill(.white).shadow(color: .black.opacity(0.15), radius: 3, y: 1)
-            Circle().fill(Theme.recording).frame(width: 22, height: 22)
+            Circle().fill(.fill.tertiary)
+            Circle().fill(Theme.recording).frame(width: 13, height: 13)
         }
-        .frame(width: 44, height: 44)
+        .frame(width: 34, height: 34)
         .accessibilityHidden(true)
     }
 }
@@ -621,30 +644,24 @@ private struct PulsingDot: View {
     }
 }
 
-/// Pressed state for glass tiles: a slight press-in, no wash (the glass shows hover itself).
-private struct TileButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(configuration.isPressed && !Theme.reduceMotion ? 0.98 : 1)
-            .brightness(configuration.isPressed ? -0.04 : 0)
-            .animation(Theme.snappy, value: configuration.isPressed)
-    }
-}
+/// A menu row: a grey wash on hover, deeper when pressed, with corners that follow the panel's.
+private struct MenuRowStyle: ButtonStyle {
+    var vertical: CGFloat = 5
 
-/// A list row: a quiet wash on hover, deeper when pressed, concentric with its tile.
-private struct RowButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View { Row(configuration: configuration) }
+    func makeBody(configuration: Configuration) -> some View { Row(configuration: configuration, vertical: vertical) }
 
     private struct Row: View {
         let configuration: ButtonStyleConfiguration
+        let vertical: CGFloat
         @State private var hover = false
 
         var body: some View {
             configuration.label
                 .padding(.horizontal, Theme.s2)
-                .frame(height: 30)
+                .padding(.vertical, vertical)
+                .frame(minHeight: 28)
                 .background(RoundedRectangle(cornerRadius: Theme.r2, style: .continuous)
-                    .fill(Color.primary.opacity(configuration.isPressed ? 0.1 : hover ? 0.06 : 0)))
+                    .fill(configuration.isPressed ? AnyShapeStyle(.fill.secondary) : hover ? AnyShapeStyle(.fill.tertiary) : AnyShapeStyle(.clear)))
                 .contentShape(Rectangle())
                 .onHover { hover = $0 }
                 .animation(Theme.fade, value: hover)
@@ -652,63 +669,58 @@ private struct RowButtonStyle: ButtonStyle {
     }
 }
 
-/// The system glass button styles (`.glass`, `.glassProminent`, which handle Reduce Transparency themselves),
-/// drawn solid when `solidGlass` is set, for offscreen snapshots that can't render glass.
-struct PanelButtonStyle: PrimitiveButtonStyle {
-    var prominent = false
+/// Control Center's buttons: a grey fill (a circle for an icon, a capsule with a label), the accent while on.
+/// `prominent` is the state's primary action, accent-filled.
+private struct FillButtonStyle: ButtonStyle {
     var circle = false
+    var on = false
+    var prominent = false
+    var small = false
 
-    func makeBody(configuration: Configuration) -> some View { Styled(configuration: configuration, prominent: prominent, circle: circle) }
-
-    private struct Styled: View {
-        let configuration: PrimitiveButtonStyleConfiguration
-        let prominent: Bool
-        let circle: Bool
-        @Environment(\.solidGlass) private var solid
-
-        var body: some View {
-            if solid {
-                Button(configuration).buttonStyle(Solid(prominent: prominent, circle: circle))
-            } else if prominent {
-                GlassProminentButtonStyle().makeBody(configuration: configuration).buttonBorderShape(circle ? .circle : .capsule)
-            } else {
-                GlassButtonStyle().makeBody(configuration: configuration).buttonBorderShape(circle ? .circle : .capsule)
-            }
-        }
+    func makeBody(configuration: Configuration) -> some View {
+        Styled(configuration: configuration, circle: circle, filled: on || prominent, small: small)
     }
 
-    private struct Solid: ButtonStyle {
-        let prominent: Bool
+    private struct Styled: View {
+        let configuration: ButtonStyleConfiguration
         let circle: Bool
+        let filled: Bool
+        let small: Bool
+        @Environment(\.isEnabled) private var enabled
+        @State private var hover = false
 
-        func makeBody(configuration: Configuration) -> some View { Drawn(configuration: configuration, prominent: prominent, circle: circle) }
-
-        private struct Drawn: View {
-            let configuration: ButtonStyleConfiguration
-            let prominent: Bool
-            let circle: Bool
-            @Environment(\.controlSize) private var size
-
-            var body: some View {
-                let height: CGFloat = size == .large ? 32 : size == .small ? 22 : 26
-                configuration.label
-                    .font(Theme.uiStrong)
-                    .foregroundStyle(prominent ? AnyShapeStyle(Theme.onFill) : AnyShapeStyle(.primary))
-                    .padding(.horizontal, circle ? (size == .large ? 7 : 4) : Theme.s3)
-                    .padding(.vertical, circle ? (size == .large ? 7 : 4) : 0)
-                    .frame(minHeight: height)
-                    .background {
-                        if circle {
-                            Circle().fill(prominent ? AnyShapeStyle(.tint) : AnyShapeStyle(Theme.raised))
-                            if !prominent { Circle().strokeBorder(Theme.line) }
-                        } else {
-                            Capsule().fill(prominent ? AnyShapeStyle(.tint) : AnyShapeStyle(Theme.raised))
-                            if !prominent { Capsule().strokeBorder(Theme.line) }
-                        }
-                    }
-                    .brightness(configuration.isPressed ? -0.06 : 0)
-            }
+        var body: some View {
+            let height: CGFloat = small ? 22 : 30
+            configuration.label
+                .font(small ? Theme.meta.weight(.semibold) : Theme.ui.weight(.medium))
+                .foregroundStyle(filled ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+                .padding(.horizontal, circle ? 0 : small ? 10 : Theme.s3)
+                .frame(width: circle ? height : nil, height: height)
+                .background {
+                    Capsule().fill(filled ? AnyShapeStyle(Color.accentColor)
+                        : configuration.isPressed ? AnyShapeStyle(.fill) : hover ? AnyShapeStyle(.fill.secondary) : AnyShapeStyle(.fill.tertiary))
+                }
+                .brightness(filled && configuration.isPressed ? -0.08 : filled && hover ? 0.04 : 0)
+                .opacity(enabled ? 1 : 0.4)
+                .contentShape(Capsule())
+                .onHover { hover = $0 && enabled }
+                .animation(Theme.fade, value: hover)
+                .animation(Theme.snappy, value: filled)
         }
+    }
+}
+
+/// Stop: a red circle with a square, the one primary action while recording.
+private struct StopButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(Theme.onFill)
+            .frame(width: 38, height: 38)
+            .background(Circle().fill(Theme.recording))
+            .brightness(configuration.isPressed ? -0.08 : 0)
+            .scaleEffect(configuration.isPressed && !Theme.reduceMotion ? 0.96 : 1)
+            .contentShape(Circle())
+            .animation(Theme.snappy, value: configuration.isPressed)
     }
 }
 
