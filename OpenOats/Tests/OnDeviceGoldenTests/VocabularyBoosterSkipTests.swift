@@ -1,4 +1,5 @@
 @testable import OatsOnDevice
+import OatsCore
 import Testing
 
 /// The booster's CTC pass is skipped for sentences it could not change: the guard refuses to swap ordinary words.
@@ -20,5 +21,22 @@ import Testing
             #expect(VocabularyBooster.isOrdinary(word))
             #expect(!VocabularyBooster.couldChange(word))
         }
+    }
+
+    @Test func ordinaryWordsSplittingACompoundTermStillRunIt() {
+        // Every word is ordinary, yet "sky high bar" may be the compound term heard as words.
+        let vocabulary = Vocabulary(["SkyHarbor"])
+        #expect(VocabularyBooster.couldChange("We dock at sky high bar today.", vocabulary: vocabulary))
+        #expect(!VocabularyBooster.couldChange("We dock at sky high bar today."))
+        #expect(!VocabularyBooster.couldChange("We should ship the release on Friday.", vocabulary: vocabulary))
+        #expect(VocabularyBooster.splitsCompound("sky high bar", into: "SkyHarbor", vocabulary: vocabulary))
+        #expect(!VocabularyBooster.splitsCompound("release", into: "SkyHarbor", vocabulary: vocabulary))
+        #expect(!VocabularyBooster.splitsCompound("the release", into: "SkyHarbor", vocabulary: vocabulary))
+    }
+
+    @Test func camelCaseTermsGetTheirSplitForm() {
+        #expect(VocabularyBooster.splitForm("MyAcme") == "My Acme")
+        #expect(VocabularyBooster.splitForm("Keycloak") == nil)
+        #expect(VocabularyBooster.splitForm("Citizen Portal") == nil)
     }
 }

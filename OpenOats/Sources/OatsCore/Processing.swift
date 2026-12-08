@@ -223,26 +223,44 @@ public enum Processing {
             try? book.save(voiceBookURL)
         }
         return try folder.updateStatus { status in
-            var names = status.speakerNames ?? [:]
-            for (voice, guess) in guesses where names[voice] == nil { names[voice] = guess.name }
+            var names = status.speakerNames ?? [:], confidence = status.speakerConfidence ?? [:]
+            for (voice, guess) in guesses where names[voice] == nil {
+                names[voice] = guess.name
+                confidence[voice] = guess.confidence
+            }
             status.speakerNames = names.isEmpty ? nil : names
+            status.speakerConfidence = confidence.isEmpty ? nil : confidence
         }
     }
 
     /// Renames a speaker in a processed Meeting ("Speaker 2" → "Jane Doe", or one name to another): the Meeting
     /// file's lines and participants, the checkpoints, and the voice book (so the voice is recognised next time).
-    public static func renameSpeaker(_ folder: MeetingFolder, from old: String, to new: String, voiceBookURL: URL?) throws {
+    /// `byYou`: you chose the name (kept from then on); false for repairs and names from other evidence, which leave
+    /// whatever was known about who named the voice as it was. `confidence`: how sure that evidence was.
+    public static func renameSpeaker(_ folder: MeetingFolder, from old: String, to new: String, voiceBookURL: URL?,
+                                     byYou: Bool = true, confidence: Double? = nil) throws {
         let new = new.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !new.isEmpty, new != old, old != "You" else { return }
         let lock = try folder.lock()
         defer { withExtendedLifetime(lock) {} }
         let separation = folder.readCheckpoint("speakers", as: SpeakerSeparation.self)
         var status = try folder.readStatus()
-        let labels = separation.map { SpeakerNaming.labels($0, names: status.speakerNames ?? [:]) } ?? [:]
+        let labels = separation.map { currentLabels(folder, $0, names: status.speakerNames ?? [:]) } ?? [:]
         if let voice = labels.first(where: { $0.value == old })?.key {
             var names = status.speakerNames ?? [:]
             names[voice] = new
-            status = try folder.updateStatus { $0.speakerNames = names }
+            status = try folder.updateStatus {
+                $0.speakerNames = names
+                if byYou {
+                    // Back to a placeholder ("Speaker 3") is un-naming it, not a name of yours.
+                    var mine = Set($0.speakersNamedByYou ?? [])
+                    if SpeakerNaming.isNumbered(new) { mine.remove(voice) } else { mine.insert(voice) }
+                    $0.speakersNamedByYou = mine.isEmpty ? nil : mine.sorted()
+                    $0.speakerConfidence?[voice] = nil
+                } else if let confidence {
+                    $0.speakerConfidence = ($0.speakerConfidence ?? [:]).merging([voice: confidence]) { $1 }
+                }
+            }
             if let voiceBookURL, let embedding = separation?.voices[voice], !SpeakerNaming.isNumbered(new) {
                 var book = VoiceBook.load(voiceBookURL)
                 book.learn(new, embedding)
@@ -263,12 +281,35 @@ public enum Processing {
         }
     }
 
+    /// Each voice's label in the Meeting file as it stands: its name, or the "Speaker N" (or "Them") its lines carry.
+    /// Numbers come from the transcript, not recounted: once Speaker 1 is named, Speaker 2 stays "Speaker 2".
+    static func currentLabels(_ folder: MeetingFolder, _ separation: SpeakerSeparation, names: [String: String]) -> [String: String] {
+        var labels = SpeakerNaming.labels(separation, names: names)
+        guard let turns = folder.readCheckpoint("transcript", as: [Turn].self) else { return labels }
+        // Which voice spoke most in each unnamed line, voted per label.
+        var votes: [String: [String: Int]] = [:]
+        for (i, turn) in turns.enumerated() {
+            guard let label = turn.speaker, SpeakerNaming.isNumbered(label) else { continue }
+            let end = turns[(i + 1)...].first { $0.start > turn.start }?.start ?? turn.start + 10
+            if let voice = separation.speaker(from: turn.start, to: min(end, turn.start + 10)), names[voice] == nil {
+                votes[voice, default: [:]][label, default: 0] += 1
+            }
+        }
+        var used = Set(names.values)
+        for (voice, counts) in votes.sorted(by: { $0.value.values.reduce(0, +) > $1.value.values.reduce(0, +) }) {
+            guard let label = counts.filter({ !used.contains($0.key) }).max(by: { $0.value < $1.value })?.key else { continue }
+            labels[voice] = label
+            used.insert(label)
+        }
+        return labels
+    }
+
     /// Meetings named with Teams' tags ("Ana Silva External"): the lines get the name alone. Safe on every launch.
     public static func repairTaggedNames(_ folder: MeetingFolder) {
         guard let status = try? folder.readStatus(), status.state == .done, let names = status.speakerNames else { return }
         for name in Set(names.values) where !TeamsSnapshot.isNotice(name) {
             let person = TeamsSnapshot.personName(name)
-            if !person.isEmpty, person != name { try? renameSpeaker(folder, from: name, to: person, voiceBookURL: nil) }
+            if !person.isEmpty, person != name { try? renameSpeaker(folder, from: name, to: person, voiceBookURL: nil, byYou: false) }
         }
     }
 
@@ -279,11 +320,43 @@ public enum Processing {
         for folder in folders {
             guard let status = try? folder.readStatus(), status.state == .done,
                   status.speakerNames?.values.contains(old) == true else { continue }
-            try renameSpeaker(folder, from: old, to: new, voiceBookURL: nil)
+            try renameSpeaker(folder, from: old, to: new, voiceBookURL: nil, byYou: false)
         }
         var book = VoiceBook.load(voiceBookURL)
         book.rename(old, to: new)
         try book.save(voiceBookURL)
+    }
+
+    /// A name you just gave someone, carried back to the finished Meetings where they spoke but went unnamed: a voice
+    /// that sounds like their remembered voice, or, when Teams listed them in that call, a voice the naming evidence
+    /// now clearly gives them. Never touches a name you set; replaces a name from other evidence only when this is
+    /// clearly stronger. Doesn't teach the voice book (one wrong match must not spread). Returns the Meetings changed.
+    @discardableResult
+    public static func flowName(_ name: String, from source: MeetingFolder? = nil, in folders: [MeetingFolder],
+                                voiceBookURL: URL) -> [MeetingFolder] {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return nameFlowPlan(name, from: source, in: folders, voiceBookURL: voiceBookURL).compactMap { step in
+            (try? renameSpeaker(step.folder, from: step.label, to: name, voiceBookURL: nil, byYou: false,
+                                confidence: step.pick.confidence)) != nil ? step.folder : nil
+        }
+    }
+
+    /// What `flowName` would change, changing nothing: per Meeting, the voice, its label now, and why.
+    public static func nameFlowPlan(_ name: String, from source: MeetingFolder? = nil, in folders: [MeetingFolder],
+                                    voiceBookURL: URL) -> [(folder: MeetingFolder, label: String, pick: NameFlow.Pick)] {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name != "You", !SpeakerNaming.isNumbered(name), !TeamsSnapshot.isNotice(name) else { return [] }
+        let book = VoiceBook.load(voiceBookURL)
+        return folders.compactMap { folder in
+            guard folder.url.standardizedFileURL != source?.url.standardizedFileURL,
+                  let status = try? folder.readStatus(), status.state == .done,
+                  let separation = folder.readCheckpoint("speakers", as: SpeakerSeparation.self), !separation.spans.isEmpty,
+                  let pick = NameFlow.pick(name, separation: separation, status: status,
+                                           roster: folder.teamsParticipants(), signals: folder.readTeamsSignals(), book: book),
+                  let label = currentLabels(folder, separation, names: status.speakerNames ?? [:])[pick.voice], label != name
+            else { return nil }
+            return (folder, label, pick)
+        }
     }
 
     /// Relabels one stretch of the transcript, the line at `time` (`hh:mm:ss`) and the lines straight after it from
@@ -341,7 +414,7 @@ public enum Processing {
             var cleaned = names.filter { $0.key != voice }
             let label = separation.flatMap { SpeakerNaming.labels($0, names: cleaned)[voice] } ?? "Speaker"
             cleaned[voice] = nil
-            try? renameSpeaker(folder, from: name, to: label, voiceBookURL: nil)
+            try? renameSpeaker(folder, from: name, to: label, voiceBookURL: nil, byYou: false)
             _ = try? folder.updateStatus { $0.speakerNames = cleaned }
         }
         if let voiceBookURL {
