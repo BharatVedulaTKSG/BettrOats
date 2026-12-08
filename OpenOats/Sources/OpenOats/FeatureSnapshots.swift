@@ -8,6 +8,10 @@ import SwiftUI
 @MainActor
 enum FeatureSnapshots {
     static func run(into folder: URL) async {
+        UpNextModel.demo = demoEvents
+        if let store = demoStore, let first = demoEvents.first {
+            try? store.savePrep(PrepNote(event: first, notes: "- Is the realm cut-over still on for Friday?\n- [ ] Ask Jane for the rollback plan"))
+        }
         AppActions.openMainWindow()
         await pause(2)
         if let window = mainWindow {
@@ -67,7 +71,30 @@ enum FeatureSnapshots {
     }
 
     /// Steps that drive the main window (select a person, open a prep note…) and photograph it.
-    static var steps: [(URL) async -> Void] { [choosePersonStep, trashOldest] }
+    static var steps: [(URL) async -> Void] { [choosePersonStep, openPrepStep, trashOldest] }
+
+    /// Made-up upcoming meetings for Up next.
+    static let demoEvents: [CalendarEvent] = {
+        let now = Date(), calendar = Calendar.current
+        let tomorrow = calendar.date(bySettingHour: 10, minute: 0, second: 0, of: calendar.date(byAdding: .day, value: 1, to: now)!)!
+        return [
+            CalendarEvent(title: "Keycloak migration stand-up", start: now + 25 * 60, end: now + 55 * 60, withOthers: true, id: "demo-1",
+                          callLink: URL(string: "https://teams.microsoft.com/l/meetup-join/demo"), attendees: ["jane@example.com", "marcus@example.com"]),
+            CalendarEvent(title: "Design review with Jane Cooper", start: tomorrow, end: tomorrow + 1800, withOthers: true, id: "demo-2",
+                          attendees: ["jane@example.com"]),
+        ]
+    }()
+
+    static let openPrep = Notification.Name("BettrOats.snapshots.openPrep")
+
+    static func openPrepStep(_ folder: URL) async {
+        guard let window = mainWindow else { return }
+        NotificationCenter.default.post(name: openPrep, object: demoEvents[0])
+        await pause(1.2)
+        draw(window, to: folder.appendingPathComponent("features-up-next-prep.png"))
+        NotificationCenter.default.post(name: openPrep, object: nil)
+        await pause(0.8)
+    }
 
     /// Snapshots only: shows the Meetings with one person, as a click in People does.
     static let choosePerson = Notification.Name("BettrOats.snapshots.choosePerson")

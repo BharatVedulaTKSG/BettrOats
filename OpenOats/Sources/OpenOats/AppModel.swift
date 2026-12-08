@@ -71,6 +71,7 @@ final class AppModel: ObservableObject {
             await processing.resumePending()
             refreshQueue()
         }
+        store.pruneStalePreps()
         watchCalls()
         watchSleep()
     }
@@ -183,6 +184,7 @@ final class AppModel: ObservableObject {
         do { try recorder.stop() } catch { Notifier.post("The recording didn't close cleanly", error.localizedDescription) }
         LiveSession.shared.finish()
         nameFromCalendar(recorder.folder)
+        fillFromPrep(recorder.folder)
         enqueue(recorder.folder)
     }
 
@@ -316,6 +318,15 @@ final class AppModel: ObservableObject {
         _ = try? folder.updateStatus { $0.title = title }
     }
 
+    /// The calendar event a recording was started for from its prompt, so its prep notes are found by id.
+    var recordingEventID: String?
+
+    /// Prep notes written in Up next for this event become the Meeting's notes (and title, if it has none).
+    private func fillFromPrep(_ folder: MeetingFolder) {
+        _ = try? store.applyPrep(to: folder, eventID: recordingEventID)
+        recordingEventID = nil
+    }
+
     /// Queues a Meeting (after Stop, Retry, re-process, import).
     func enqueue(_ folder: MeetingFolder) {
         Task {
@@ -358,6 +369,7 @@ final class AppModel: ObservableObject {
             Notifier.post("Recording stopped", reason)
             LiveSession.shared.finish()
             nameFromCalendar(folder)
+            fillFromPrep(folder)
             enqueue(folder)
         }
     }

@@ -13,6 +13,9 @@ struct MeetingsWindow: View {
     /// Everyone in the Meetings (People section), and the one whose Meetings the list shows; nil shows all.
     @State private var people: [PeopleIndex.Person] = []
     @State private var person: String?
+    @StateObject private var upNext = UpNextModel.shared
+    /// The upcoming meeting whose prep notes the detail shows instead of a Meeting.
+    @State private var preparing: CalendarEvent?
     @FocusState private var listFocused: Bool
 
     private var notesFolder: URL { model.settings.load().notesFolder }
@@ -38,11 +41,13 @@ struct MeetingsWindow: View {
         }
         .onAppear {
             refresh()
+            upNext.start()
             listFocused = true
         }
         .onReceive(model.objectWillChange) { DispatchQueue.main.async { refresh() } }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in refresh() }
         .onReceive(NotificationCenter.default.publisher(for: FeatureSnapshots.choosePerson)) { person = $0.object as? String }
+        .onReceive(NotificationCenter.default.publisher(for: FeatureSnapshots.openPrep)) { preparing = $0.object as? CalendarEvent }
         .onChange(of: person) {
             // The chosen person's newest Meeting, unless the selected one is with them.
             if let first = listed.first, !listed.contains(where: { $0.id == model.selection }) { model.selection = first.id }
@@ -68,6 +73,9 @@ struct MeetingsWindow: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 2, pinnedViews: .sectionHeaders) {
+                        UpNextSection(model: upNext, selected: preparing?.id) { event in
+                            withAnimation(Theme.snappy) { preparing = event }
+                        }
                         PeopleSection(people: people, selected: $person)
                         ForEach(Self.days(listed), id: \.0) { day, rows, recent in
                             Section {
@@ -83,7 +91,10 @@ struct MeetingsWindow: View {
                     .padding(.horizontal, Theme.s3).padding(.bottom, Theme.s4)
                     .animation(Theme.gentle, value: listed)
                 }
-                .onChange(of: model.selection) { _, id in withAnimation(Theme.snappy) { proxy.scrollTo(id) } }
+                .onChange(of: model.selection) { _, id in
+                    if !(id == nil) { preparing = nil }
+                    withAnimation(Theme.snappy) { proxy.scrollTo(id) }
+                }
             }
             .focusable()
             .focused($listFocused)
@@ -108,7 +119,7 @@ struct MeetingsWindow: View {
     }
 
     private func row(_ entry: MeetingEntry, recent: Bool) -> some View {
-        MeetingRow(entry: entry, recent: recent, selected: entry.id == model.selection, focused: listFocused)
+        MeetingRow(entry: entry, recent: recent, selected: preparing == nil && entry.id == model.selection, focused: listFocused)
             .id(entry.id)
             .onTapGesture { select(entry) }
             .contextMenu { actions(entry) }
@@ -118,6 +129,7 @@ struct MeetingsWindow: View {
 
     private func select(_ entry: MeetingEntry) {
         listFocused = true
+        preparing = nil
         if renaming != entry.id { renaming = nil }
         withAnimation(Theme.snappy) { model.selection = entry.id }
     }
@@ -139,7 +151,9 @@ struct MeetingsWindow: View {
     // MARK: Detail
 
     @ViewBuilder private var detail: some View {
-        if entries.isEmpty {
+        if let preparing {
+            PrepDetail(event: preparing, store: model.store).id(preparing.id).transition(.opacity)
+        } else if entries.isEmpty {
             EmptyMeetings(hotkey: Hotkey.saved?.label, start: model.recorder == nil ? { model.start() } : nil)
         } else if let entry = selected {
             MeetingDetail(
