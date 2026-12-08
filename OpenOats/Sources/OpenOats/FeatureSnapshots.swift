@@ -67,7 +67,19 @@ enum FeatureSnapshots {
     }
 
     /// Steps that drive the main window (select a person, open a prep note…) and photograph it.
-    static var steps: [(URL) async -> Void] { [trashOldest] }
+    static var steps: [(URL) async -> Void] { [choosePersonStep, trashOldest] }
+
+    /// Snapshots only: shows the Meetings with one person, as a click in People does.
+    static let choosePerson = Notification.Name("BettrOats.snapshots.choosePerson")
+
+    static func choosePersonStep(_ folder: URL) async {
+        guard let window = mainWindow else { return }
+        NotificationCenter.default.post(name: choosePerson, object: "Jane Cooper")
+        await pause(1.2)
+        draw(window, to: folder.appendingPathComponent("features-people-filter.png"))
+        NotificationCenter.default.post(name: choosePerson, object: nil)
+        await pause(0.8)
+    }
 
     static var mainWindow: NSWindow? {
         NSApp.windows.first { $0.isVisible && $0.identifier?.rawValue.hasPrefix(AppActions.mainWindowID) == true }

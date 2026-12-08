@@ -10,10 +10,18 @@ struct MeetingsWindow: View {
     @State private var deleting: MeetingEntry?
     @State private var problem: String?
     @State private var dropping = false
+    /// Everyone in the Meetings (People section), and the one whose Meetings the list shows; nil shows all.
+    @State private var people: [PeopleIndex.Person] = []
+    @State private var person: String?
     @FocusState private var listFocused: Bool
 
     private var notesFolder: URL { model.settings.load().notesFolder }
     private var selected: MeetingEntry? { entries.first { $0.id == model.selection } }
+    /// The Meetings the list shows: all, or those with the chosen person.
+    private var listed: [MeetingEntry] {
+        guard let person, let ids = people.first(where: { $0.name == person })?.meetings else { return entries }
+        return entries.filter { ids.contains($0.id) }
+    }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -34,6 +42,11 @@ struct MeetingsWindow: View {
         }
         .onReceive(model.objectWillChange) { DispatchQueue.main.async { refresh() } }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: FeatureSnapshots.choosePerson)) { person = $0.object as? String }
+        .onChange(of: person) {
+            // The chosen person's newest Meeting, unless the selected one is with them.
+            if let first = listed.first, !listed.contains(where: { $0.id == model.selection }) { model.selection = first.id }
+        }
         .confirmationDialog("Move this Meeting to the Trash?", isPresented: Binding { deleting != nil } set: { if !$0 { deleting = nil } }) {
             Button("Move to Trash", role: .destructive) { if let entry = deleting { perform { try model.store.trash(entry) } } }
         } message: {
@@ -49,13 +62,14 @@ struct MeetingsWindow: View {
             HStack(alignment: .firstTextBaseline) {
                 Text("Meetings").font(Theme.heading).foregroundStyle(Theme.ink).accessibilityAddTraits(.isHeader)
                 Spacer()
-                if !entries.isEmpty { Text("\(entries.count)").font(Theme.meta).monospacedDigit().foregroundStyle(Theme.ink3) }
+                if !entries.isEmpty { Text("\(listed.count)").font(Theme.meta).monospacedDigit().foregroundStyle(Theme.ink3) }
             }
             .padding(.horizontal, Theme.s5).padding(.top, 44).padding(.bottom, Theme.s3)
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 2, pinnedViews: .sectionHeaders) {
-                        ForEach(Self.days(entries), id: \.0) { day, rows, recent in
+                        PeopleSection(people: people, selected: $person)
+                        ForEach(Self.days(listed), id: \.0) { day, rows, recent in
                             Section {
                                 ForEach(rows) { row($0, recent: recent) }
                             } header: {
@@ -67,7 +81,7 @@ struct MeetingsWindow: View {
                         }
                     }
                     .padding(.horizontal, Theme.s3).padding(.bottom, Theme.s4)
-                    .animation(Theme.gentle, value: entries)
+                    .animation(Theme.gentle, value: listed)
                 }
                 .onChange(of: model.selection) { _, id in withAnimation(Theme.snappy) { proxy.scrollTo(id) } }
             }
@@ -75,9 +89,10 @@ struct MeetingsWindow: View {
             .focused($listFocused)
             .focusEffectDisabled()
             .onMoveCommand { direction in
-                guard let i = entries.firstIndex(where: { $0.id == model.selection }) else { return }
+                let shown = listed
+                guard let i = shown.firstIndex(where: { $0.id == model.selection }) else { return }
                 let next = direction == .up ? i - 1 : direction == .down ? i + 1 : i
-                if entries.indices.contains(next) { select(entries[next]) }
+                if shown.indices.contains(next) { select(shown[next]) }
             }
             .onKeyPress(.return) { selected.map { beginRename($0) } != nil ? .handled : .ignored }
             .onDeleteCommand { if let entry = selected, !entry.isBusy { deleting = entry } }
@@ -169,7 +184,12 @@ struct MeetingsWindow: View {
 
     private func refresh() {
         let fresh = model.store.entries(notesFolder: notesFolder)
-        if fresh != entries { entries = fresh }
+        if fresh != entries {
+            entries = fresh
+            let index = PeopleIndex.build(fresh, voices: Array(VoiceBook.load().voices.keys))
+            if index != people { people = index }
+            if let person, !people.contains(where: { $0.name == person }) { self.person = nil }
+        }
         if model.selection == nil || selected == nil { model.selection = entries.first?.id }
     }
 
