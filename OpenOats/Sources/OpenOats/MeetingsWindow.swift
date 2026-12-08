@@ -152,6 +152,8 @@ struct MeetingsWindow: View {
         Button("Show in Finder") { file.map { NSWorkspace.shared.activateFileViewerSelecting([$0]) } }.disabled(file == nil)
         Button("Show Audio in Finder") { NSWorkspace.shared.activateFileViewerSelecting(audio) }.disabled(audio.isEmpty)
         Divider()
+        ShareMenuItems(file: file)
+        Divider()
         if case .needsAttention = entry.state { Button("Retry") { retry(entry) } }
         Button("Re-process") { perform { try model.reprocess(entry) } }.disabled(entry.folder == nil || audio.isEmpty || busy)
         Divider()
