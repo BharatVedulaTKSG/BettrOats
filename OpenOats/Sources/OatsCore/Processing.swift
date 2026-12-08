@@ -263,6 +263,15 @@ public enum Processing {
         }
     }
 
+    /// Meetings named with Teams' tags ("Ana Silva External"): the lines get the name alone. Safe on every launch.
+    public static func repairTaggedNames(_ folder: MeetingFolder) {
+        guard let status = try? folder.readStatus(), status.state == .done, let names = status.speakerNames else { return }
+        for name in Set(names.values) where !TeamsSnapshot.isNotice(name) {
+            let person = TeamsSnapshot.personName(name)
+            if !person.isEmpty, person != name { try? renameSpeaker(folder, from: name, to: person, voiceBookURL: nil) }
+        }
+    }
+
     /// Renames a remembered person everywhere: in every finished Meeting that names them, and in the voice book.
     public static func renamePerson(_ old: String, to new: String, in folders: [MeetingFolder], voiceBookURL: URL) throws {
         let new = new.trimmingCharacters(in: .whitespacesAndNewlines)

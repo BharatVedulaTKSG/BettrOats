@@ -92,6 +92,22 @@ extension TeamsSnapshot {
             || ["on hold", "unknown", "guest"].contains(n.trimmingCharacters(in: .whitespaces))
     }
 
+    /// Two names that are likely one person: the same once Teams' tags, case and accents are set aside; one is a
+    /// shorter form of the other with the same first name ("Ana" and "Ana Silva M"); or a one-letter slip in a long name.
+    public static func samePerson(_ a: String, _ b: String) -> Bool {
+        func words(_ s: String) -> [String] {
+            personName(s).folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+                .split(whereSeparator: { !$0.isLetter && $0 != "'" }).map(String.init)
+        }
+        let x = words(a), y = words(b)
+        guard a != b, !x.isEmpty, !y.isEmpty else { return false }
+        if x == y { return true }
+        let (short, long) = x.count <= y.count ? (x, y) : (y, x)
+        if short.count < long.count, short.first == long.first, Set(short).isSubset(of: Set(long)) { return true }
+        let p = x.joined(separator: " "), q = y.joined(separator: " ")
+        return min(p.count, q.count) >= 8 && Vocabulary.distance(p, q) <= 1
+    }
+
     /// Teams tags a person's tile ("Ana Silva External", "Ana Silva (Guest)", "Ana Silva, Unverified"): the name alone.
     public static func personName(_ name: String) -> String {
         let tags: Set<String> = ["external", "guest", "unverified", "familiar", "organizer", "organiser", "presenter", "attendee"]
@@ -240,11 +256,13 @@ public enum SpeakerNaming {
     static let threshold = 0.5
     static let lead = 0.12
 
-    public static func guess(_ separation: SpeakerSeparation, signals: [TeamsSnapshot], voices: VoiceBook) -> [String: Guess] {
+    /// Every voice × name pairing with its score (0…1) and the evidence that said yes; `guess` picks from these.
+    public static func scores(_ separation: SpeakerSeparation, signals: [TeamsSnapshot], voices: VoiceBook)
+        -> [(voice: String, name: String, score: Double, because: [String])] {
         let me = signals.compactMap(\.me).last
         let candidates = Set(signals.flatMap { $0.people.map(\.name) }).subtracting(me.map { [$0] } ?? [])
             .union(voices.voices.keys)
-        guard !candidates.isEmpty else { return [:] }
+        guard !candidates.isEmpty else { return [] }
         // Per-person ring baseline: some tiles show static blue (an avatar, a border); only blue above it is a ring.
         var ringBase: [String: Double] = [:]
         for name in candidates {
@@ -286,6 +304,11 @@ public enum SpeakerNaming {
                 scores.append((voice, name, score, parts.filter { $0.1 >= 0.5 }.map(\.0)))
             }
         }
+        return scores
+    }
+
+    public static func guess(_ separation: SpeakerSeparation, signals: [TeamsSnapshot], voices: VoiceBook) -> [String: Guess] {
+        let scores = scores(separation, signals: signals, voices: voices)
         // Greedy, best pairs first; each voice and each name used once; a clear lead over the voice's next option.
         var out: [String: Guess] = [:], taken = Set<String>()
         for pick in scores.sorted(by: { $0.score > $1.score }) where out[pick.voice] == nil && !taken.contains(pick.name) {

@@ -57,7 +57,10 @@ final class AppModel: ObservableObject {
     /// Migration, then recovery of Interrupted meetings, then the queue.
     func launch() {
         Migration.runIfNeeded(settings)
-        for folder in store.list() { Processing.repairNoticeNames(folder, voiceBookURL: VoiceBook.defaultURL) }
+        for folder in store.list() {
+            Processing.repairNoticeNames(folder, voiceBookURL: VoiceBook.defaultURL)
+            Processing.repairTaggedNames(folder)
+        }
         var book = VoiceBook.load()
         if book.tidy() { try? book.save() }
         for meeting in store.recoverInterruptedMeetings() {

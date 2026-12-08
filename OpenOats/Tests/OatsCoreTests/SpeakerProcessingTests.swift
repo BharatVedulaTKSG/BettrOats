@@ -102,6 +102,25 @@ struct FakeSeparator: SpeakerSeparator {
         #expect(Set(VoiceBook.load(voiceBook).voices.keys) == ["Ben Okafor"])
     }
 
+    @Test func aTaggedNameInAMeetingLosesItsTag() async throws {
+        let folder = try ws.recordedMeeting(seconds: 12)
+        _ = try await Processing.run(folder, options: options(FakeSeparator(separation: separation)))
+        try Processing.renameSpeaker(folder, from: "Speaker 2", to: "Ben Okafor External Familiar", voiceBookURL: nil)
+        Processing.repairTaggedNames(folder)
+        #expect(try ws.onlyMeetingFile().contains("[00:00:06] **Ben Okafor:** I'll take the release notes."))
+        #expect(try folder.readStatus().speakerNames?["S2"] == "Ben Okafor")
+    }
+
+    @Test func likelySamePeople() {
+        #expect(TeamsSnapshot.samePerson("Cho Park", "Cho Park External Familiar"))
+        #expect(TeamsSnapshot.samePerson("Ana", "Ana Silva Moreira"))
+        #expect(TeamsSnapshot.samePerson("Ben Okafor", "ben okafor"))
+        #expect(TeamsSnapshot.samePerson("Benjamin Okafor", "Benjamin Okafur"))
+        #expect(!TeamsSnapshot.samePerson("Ana Silva", "Ben Silva"))
+        #expect(!TeamsSnapshot.samePerson("Ana Silva", "Ana Silva"))
+        #expect(!TeamsSnapshot.samePerson("Cho Park", "Chi Pak"))
+    }
+
     @Test func voiceBookMergesAndTidies() {
         var book = VoiceBook()
         book.voices = ["Ana": .init(embedding: [1, 0], samples: 1), "Ana Silva": .init(embedding: [0, 1], samples: 3),

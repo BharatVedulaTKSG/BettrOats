@@ -134,10 +134,10 @@ do {
     case ("calls", 1): callsCommand()
     case ("teams", 1...2): try teamsCommand(all: args.contains("--all"))
     case ("echo", 2...3): try echoCommand(args[1], write: args.contains("--write"))
-    case ("speakers", 2...6):
+    case ("speakers", 2...7):
         let value = { (flag: String) in args.firstIndex(of: flag).flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } }
         try await speakersCommand(args[1], threshold: value("--threshold").flatMap(Double.init) ?? 0.6,
-                                  minSpeakers: value("--min").flatMap(Int.init))
+                                  minSpeakers: value("--min").flatMap(Int.init), explain: args.contains("--explain"))
     case ("live", 2...3): // the app's live preview child
         try await liveCommand(args[1], language: settings.load().meetingLanguage, choice: onDeviceChoice(),
                               fromEnd: args.contains("--from-end"),

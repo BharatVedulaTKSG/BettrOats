@@ -43,6 +43,17 @@ import SwiftUI
         load()
     }
 
+    /// Likely the same person as `person`, listed under another name (to offer a merge).
+    func duplicate(of person: Person) -> Person? {
+        people.first { $0.name != person.name && TeamsSnapshot.samePerson($0.name, person.name) && keeps($0, over: person) }
+    }
+
+    /// Of two names for one person, the one to keep: the one with more evidence, else the shorter (untagged) one.
+    private func keeps(_ a: Person, over b: Person) -> Bool {
+        let wa = (a.sightings ?? 0) + a.meetings.count, wb = (b.sightings ?? 0) + b.meetings.count
+        return wa != wb ? wa > wb : a.name.count < b.name.count
+    }
+
     func forget(_ name: String) {
         var book = VoiceBook.load()
         book.forget(name)
@@ -71,6 +82,7 @@ struct SpeakersTab: View {
     @StateObject private var people = PeopleModel()
     @StateObject private var player = ClipPlayer()
     @State private var forgetting: PeopleModel.Person?
+    @State private var merging: (from: String, into: String)?
     @State private var problem: String?
 
     var body: some View {
@@ -81,6 +93,9 @@ struct SpeakersTab: View {
                 }
                 ForEach(Array(people.people.enumerated()), id: \.element.id) { i, person in
                     PersonRow(person: person, tint: Theme.voices[i % Theme.voices.count], player: player,
+                              others: people.people.map(\.name).filter { $0 != person.name },
+                              duplicate: people.duplicate(of: person)?.name,
+                              merge: { into in merging = (person.name, into) },
                               clip: { people.clip(person) },
                               rename: { new in
                                   do { try people.rename(person.name, to: new) } catch { problem = error.localizedDescription }
@@ -124,6 +139,17 @@ struct SpeakersTab: View {
         } message: {
             Text("BettrOats will no longer recognise them by their voice. Their name stays in your Meetings.")
         }
+        .confirmationDialog("Merge \(merging?.from ?? "") into \(merging?.into ?? "")?",
+                            isPresented: Binding { merging != nil } set: { if !$0 { merging = nil } }) {
+            Button("Merge") {
+                if let merging {
+                    do { try people.rename(merging.from, to: merging.into) } catch { problem = error.localizedDescription }
+                }
+                model.voicesChanged()
+            }
+        } message: {
+            Text("Their lines in every Meeting are renamed to \(merging?.into ?? ""), and the two voices become one.")
+        }
         .alert(problem ?? "", isPresented: Binding { problem != nil } set: { if !$0 { problem = nil } }) {}
     }
 }
@@ -132,6 +158,10 @@ private struct PersonRow: View {
     let person: PeopleModel.Person
     let tint: Color
     @ObservedObject var player: ClipPlayer
+    let others: [String]
+    /// Another entry that is likely this person; offered as a one-click merge.
+    let duplicate: String?
+    let merge: (String) -> Void
     let clip: () -> (file: URL, start: TimeInterval, length: TimeInterval)?
     let rename: (String) -> Void
     let forget: () -> Void
@@ -154,6 +184,15 @@ private struct PersonRow: View {
                         .onExitCommand { draft = person.name; editing = false }
                         .accessibilityLabel("Name")
                     Text(summary).font(Theme.meta).foregroundStyle(.secondary)
+                    if let duplicate {
+                        HStack(spacing: Theme.s1) {
+                            Image(systemName: "person.2.badge.gearshape").foregroundStyle(Theme.attention)
+                            Text("Same person as \(duplicate)?").foregroundStyle(.secondary)
+                            Button("Merge") { merge(duplicate) }.buttonStyle(.link)
+                        }
+                        .font(Theme.meta)
+                        .padding(.top, 2)
+                    }
                 }
                 Spacer(minLength: Theme.s2)
                 let playing = player.playing == person.name
@@ -171,6 +210,10 @@ private struct PersonRow: View {
                 Menu {
                     Button(expanded ? "Hide Meetings" : "Show Meetings") { withAnimation(Theme.gentle) { expanded.toggle() } }
                         .disabled(person.meetings.isEmpty)
+                    Menu("Merge Into") {
+                        ForEach(others, id: \.self) { name in Button(name) { merge(name) } }
+                    }
+                    .disabled(others.isEmpty)
                     Divider()
                     Button("Forget Voice\u{2026}", role: .destructive, action: forget).disabled(person.sightings == nil)
                 } label: {
