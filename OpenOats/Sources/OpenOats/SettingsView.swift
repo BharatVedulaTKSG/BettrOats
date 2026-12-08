@@ -12,6 +12,7 @@ struct SettingsView: View {
         TabView(selection: $model.settingsTab) {
             GeneralTab(model: model).tabItem { Label("General", systemImage: "gearshape") }.tag(SettingsModel.Tab.general)
             LiveTab(model: model).tabItem { Label("Live", systemImage: "captions.bubble") }.tag(SettingsModel.Tab.live)
+            SpeakersTab(model: model).tabItem { Label("Speakers", systemImage: "person.2.wave.2") }.tag(SettingsModel.Tab.speakers)
             TranscriptionTab(model: model).tabItem { Label("Transcription", systemImage: "waveform") }.tag(SettingsModel.Tab.transcription)
             NotesTab(model: model).tabItem { Label("Notes", systemImage: "note.text") }.tag(SettingsModel.Tab.notes)
         }
@@ -103,7 +104,7 @@ struct GeneralTab: View {
                     LabeledContent("Remembered voices") {
                         HStack {
                             Text("\(model.rememberedVoices)").monospacedDigit().foregroundStyle(.secondary)
-                            Button("Forget All\u{2026}", role: .destructive) { model.forgetVoices() }.disabled(model.rememberedVoices == 0)
+                            Button("Manage\u{2026}") { model.settingsTab = .speakers }
                         }
                     }
                 }

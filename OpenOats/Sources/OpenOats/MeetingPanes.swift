@@ -65,6 +65,8 @@ struct NotesPane: View {
     @State private var text: String
     @State private var saved: String
     @State private var pending: Task<Void, Never>?
+    /// Status feedback beside the heading: "Saved" for a moment after each save, or why it couldn't.
+    @State private var status: String?
 
     init(folder: MeetingFolder?, notes: String, editable: Bool) {
         self.folder = folder
@@ -74,6 +76,22 @@ struct NotesPane: View {
     }
 
     var body: some View {
+        VStack(alignment: .leading, spacing: Theme.s2) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Notes").font(Theme.eyebrow).textCase(.uppercase).tracking(0.6).foregroundStyle(Theme.ink3)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                if let status {
+                    Text(status).font(Theme.meta).foregroundStyle(Theme.ink3).transition(.opacity)
+                }
+            }
+            .padding(.leading, 5)
+            .animation(Theme.fade, value: status)
+            editor
+        }
+    }
+
+    private var editor: some View {
         TextEditor(text: $text)
             .font(Theme.reading)
             .foregroundStyle(Theme.ink)
@@ -107,7 +125,13 @@ struct NotesPane: View {
         do {
             try Processing.saveNotes(folder, text)
             saved = text
+            status = "Saved"
+            Task {
+                try? await Task.sleep(for: .seconds(1.5))
+                if status == "Saved" { status = nil }
+            }
         } catch {
+            status = "Couldn't save"
             Notifier.post("Couldn't save your notes", error.localizedDescription)
         }
     }

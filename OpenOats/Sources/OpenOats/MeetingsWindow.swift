@@ -307,6 +307,7 @@ struct MeetingDetail<Actions: View>: View {
     @State private var searching = false
     @State private var query = ""
     @State private var showsSpeakers = false
+    @State private var showsSpeakersFromToolbar = false
     /// In a narrow window the two panes take turns.
     @State private var pane = Pane.transcript
     @FocusState private var titleFocused: Bool
@@ -367,7 +368,6 @@ struct MeetingDetail<Actions: View>: View {
 
     private func notes(_ file: LoadedMeeting) -> some View {
         VStack(alignment: .leading, spacing: Theme.s2) {
-            eyebrow("Notes").padding(.leading, 5)
             NotesPane(folder: entry.folder, notes: file.notes, editable: entry.state == .done && entry.folder != nil && !entry.isBusy)
                 .id(entry.id)
         }
@@ -440,14 +440,14 @@ struct MeetingDetail<Actions: View>: View {
                 .font(Theme.meta).foregroundStyle(Theme.ink2)
             if renaming {
                 TextField("Title", text: $draft)
-                    .textFieldStyle(.plain).font(Theme.serifTitle).foregroundStyle(Theme.ink)
+                    .textFieldStyle(.plain).font(Theme.serifTitle).tracking(-0.3).foregroundStyle(Theme.ink)
                     .focused($titleFocused)
                     .onSubmit { rename(draft) }
                     .onExitCommand { rename(nil) }
                     .onChange(of: titleFocused) { _, focused in if !focused { rename(draft) } }
                     .overlay(alignment: .bottom) { Capsule().fill(Theme.accent).frame(height: 2).offset(y: 4) }
             } else {
-                Text(entry.title).font(Theme.serifTitle).foregroundStyle(Theme.ink).textSelection(.enabled)
+                Text(entry.title).font(Theme.serifTitle).tracking(-0.3).foregroundStyle(Theme.ink).textSelection(.enabled)
                     .lineLimit(2).fixedSize(horizontal: false, vertical: true)
                     .padding(.trailing, 180)
                     .accessibilityAddTraits(.isHeader)
@@ -579,9 +579,12 @@ struct MeetingDetail<Actions: View>: View {
                 .help(searching ? "Close (Esc)" : "Find in transcript (⌘F)").accessibilityLabel(searching ? "Close search" : "Find in transcript")
                 .keyboardShortcut("f", modifiers: .command)
                 .disabled(file == nil)
-            Button { showsSpeakers.toggle() } label: { Image(systemName: "person.2") }
+            Button { showsSpeakersFromToolbar.toggle() } label: { Image(systemName: "person.2") }
                 .help("Name the speakers").accessibilityLabel("Speakers")
                 .disabled(file?.speakers.isEmpty ?? true)
+                .popover(isPresented: $showsSpeakersFromToolbar, arrowEdge: .bottom) {
+                    if let file { SpeakersPanel(meeting: file, folder: entry.folder, menu: speakerMenu) }
+                }
             Button {
                 copyFile()
             } label: {

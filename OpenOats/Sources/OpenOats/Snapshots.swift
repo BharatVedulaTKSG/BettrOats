@@ -46,6 +46,14 @@ enum Snapshots {
                 draw(panel, to: folder.appendingPathComponent("speakers.png"))
                 panel.close()
             }
+            // Settings → Speakers.
+            let settings = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 560, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+            settings.isReleasedWhenClosed = false
+            settings.contentView = NSHostingView(rootView: SpeakersTab(model: SettingsModel.shared).frame(width: 560, height: 600))
+            settings.orderFront(nil)
+            await pause(1.5)
+            draw(settings, to: folder.appendingPathComponent("settings-speakers.png"))
+            settings.close()
             return
         }
         guard CGPreflightScreenCaptureAccess() else {

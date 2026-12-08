@@ -330,7 +330,11 @@ private struct GlassGroup<Content: View>: View {
 extension View {
     /// A Liquid Glass tile on macOS 26 and later; a material card before.
     @ViewBuilder func glassTile(radius: CGFloat, tint: Color? = nil, interactive: Bool = false) -> some View {
-        if #available(macOS 26.0, *) {
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
+            // Reduce Transparency: a solid tile with a defined edge.
+            background(Theme.raised, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(Theme.line))
+        } else if #available(macOS 26.0, *) {
             let glass: Glass = tint.map { Glass.regular.tint($0) } ?? .regular
             glassEffect(interactive ? glass.interactive() : glass, in: .rect(cornerRadius: radius, style: .continuous))
         } else {

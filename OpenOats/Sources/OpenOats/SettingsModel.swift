@@ -33,6 +33,9 @@ final class SettingsModel: ObservableObject {
     private var monitor: Any?
     @Published private(set) var rememberedVoices = VoiceBook.load().voices.count
 
+    /// Re-reads the voice count after a voice is renamed or forgotten.
+    func voicesChanged() { rememberedVoices = VoiceBook.load().voices.count }
+
     /// Deletes every remembered voice (after asking).
     func forgetVoices() {
         let alert = NSAlert()
@@ -246,7 +249,7 @@ final class SettingsModel: ObservableObject {
         calendarDenied = CalendarTitles.denied
     }
 
-    enum Tab: String, CaseIterable { case general, live, transcription, notes }
+    enum Tab: String, CaseIterable { case general, live, speakers, transcription, notes }
     @Published var settingsTab = Tab.general
 
     // MARK: Permissions
