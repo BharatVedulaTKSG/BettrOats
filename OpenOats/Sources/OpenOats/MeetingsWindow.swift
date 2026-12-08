@@ -438,6 +438,7 @@ struct MeetingDetail<Actions: View>: View {
             do {
                 try Processing.renameSpeaker(folder, from: old, to: new, voiceBookURL: VoiceBook.defaultURL)
                 fileVersion += 1
+                NameFlowBack.start(new, from: folder, store: AppModel.shared.store)
             } catch {
                 Notifier.post("Couldn't rename \(old)", error.localizedDescription)
             }

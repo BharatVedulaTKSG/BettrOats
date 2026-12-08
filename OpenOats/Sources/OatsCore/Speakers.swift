@@ -336,3 +336,75 @@ public enum SpeakerNaming {
         }
     }
 }
+
+// MARK: Names flowing back
+
+/// Which voice of a finished Meeting a newly named person is, if any (`Processing.flowName`).
+public enum NameFlow {
+    /// Cosine similarity to the person's remembered voice to name a voice on that alone. On the Meetings this was
+    /// tuned on, voices of different people never came above 0.48 against each other or a remembered voice, while the
+    /// same person in another Meeting was typically 0.66–0.97: 0.70 leaves a wide margin over the first.
+    public static let voiceSimilarity = 0.70
+    /// Lead of that similarity over the voice's next remembered person, and over the Meeting's next voice for them.
+    public static let voiceLead = 0.15
+    /// Seconds a voice must speak to be matched by sound: signatures of a few seconds look alike (fragments of 1–6 s
+    /// matched one remembered voice at 0.97 or more, whoever they were).
+    public static let minTalk: TimeInterval = 30
+
+    public struct Pick: Equatable, Sendable {
+        public var voice: String
+        public var confidence: Double
+        public var because: [String]
+    }
+
+    public static func pick(_ name: String, separation: SpeakerSeparation, status: MeetingStatus, roster: [String],
+                            signals: [TeamsSnapshot], book: VoiceBook) -> Pick? {
+        let names = status.speakerNames ?? [:]
+        // Already there: each person is one voice per Meeting.
+        if names.values.contains(where: { $0 == name || TeamsSnapshot.samePerson($0, name) }) { return nil }
+        let byYou = Set(status.speakersNamedByYou ?? [])
+        let confidence = status.speakerConfidence ?? [:]
+        /// What the new evidence must beat for this voice: nothing for an unnamed voice; nil when it can't be renamed.
+        func bar(_ voice: String) -> Double? {
+            guard let current = names[voice], !SpeakerNaming.isNumbered(current) else { return 0 }
+            if byYou.contains(voice) { return nil }
+            return confidence[voice].map { $0 + SpeakerNaming.lead }
+        }
+        var picks: [Pick] = []
+        // (a) The voice sounds like them.
+        if let mine = book.voices[name] {
+            let talk = separation.talkTime
+            let matches = separation.speakers.compactMap { voice -> (voice: String, sim: Double)? in
+                guard (talk[voice] ?? 0) >= minTalk, let embedding = separation.voices[voice],
+                      embedding.count == mine.embedding.count else { return nil }
+                return (voice, VoiceBook.cosine(embedding, mine.embedding))
+            }.sorted { $0.sim > $1.sim }
+            if let best = matches.first, best.sim >= voiceSimilarity,
+               best.sim - (matches.dropFirst().first?.sim ?? 0) >= voiceLead,
+               let embedding = separation.voices[best.voice] {
+                let others = book.similarity(embedding).filter { $0.key != name }.values.max() ?? 0
+                if best.sim - others >= voiceLead {
+                    picks.append(Pick(voice: best.voice, confidence: min(1, (best.sim - 0.4) / 0.4), because: ["voice"]))
+                }
+            }
+        }
+        // (b) Teams listed them in this call, and the naming evidence now gives them a voice with a clear lead.
+        if roster.contains(where: { $0 == name || TeamsSnapshot.samePerson($0, name) }) {
+            let scores = SpeakerNaming.scores(separation, signals: signals, voices: book)
+            // Names other voices already carry are not alternatives for this one.
+            let taken = Set(names.values).subtracting([name])
+            let theirs = scores.filter { $0.name == name || TeamsSnapshot.samePerson($0.name, name) }.sorted { $0.score > $1.score }
+            if let best = theirs.first, best.score >= SpeakerNaming.threshold {
+                let nextName = scores.filter { $0.voice == best.voice && $0.name != best.name && !taken.contains($0.name) }.map(\.score).max() ?? 0
+                let nextVoice = theirs.dropFirst().first { $0.voice != best.voice }?.score ?? 0
+                if best.score - nextName >= SpeakerNaming.lead, best.score - nextVoice >= SpeakerNaming.lead {
+                    picks.append(Pick(voice: best.voice, confidence: best.score, because: best.because))
+                }
+            }
+        }
+        // Two kinds of evidence pointing at different voices: not clear enough.
+        guard let pick = picks.max(by: { $0.confidence < $1.confidence }), Set(picks.map(\.voice)).count == 1,
+              let needed = bar(pick.voice), pick.confidence > needed else { return nil }
+        return pick
+    }
+}

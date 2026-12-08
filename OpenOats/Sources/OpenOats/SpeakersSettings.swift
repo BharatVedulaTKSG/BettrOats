@@ -2,6 +2,24 @@ import AppKit
 import OatsCore
 import SwiftUI
 
+/// After you name someone: carries the name back to past Meetings where they went unnamed (`Processing.flowName`),
+/// off the main thread, then says where.
+enum NameFlowBack {
+    static func start(_ name: String, from folder: MeetingFolder?, store: MeetingStore) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, !SpeakerNaming.isNumbered(name) else { return }
+        Task.detached(priority: .utility) {
+            let changed = Processing.flowName(name, from: folder, in: store.list(), voiceBookURL: VoiceBook.defaultURL)
+            guard !changed.isEmpty else { return }
+            let titles = changed.compactMap { try? $0.readStatus().title }.prefix(3)
+            await MainActor.run {
+                Notifier.post("Named \(name) in \(changed.count) more Meeting\(changed.count == 1 ? "" : "s")",
+                              titles.joined(separator: ", "))
+            }
+        }
+    }
+}
+
 /// Everyone BettrOats knows: the voices it remembers and the names in your Meetings, with what is kept for each.
 @MainActor final class PeopleModel: ObservableObject {
     struct Appearance: Hashable { let title: String; let date: Date; let folder: MeetingFolder }
@@ -41,6 +59,7 @@ import SwiftUI
     func rename(_ old: String, to new: String) throws {
         try Processing.renamePerson(old, to: new, in: store.list(), voiceBookURL: VoiceBook.defaultURL)
         load()
+        NameFlowBack.start(new, from: nil, store: store)
     }
 
     /// Likely the same person as `person`, listed under another name (to offer a merge).

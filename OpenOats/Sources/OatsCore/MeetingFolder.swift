@@ -25,6 +25,11 @@ public struct MeetingStatus: Codable, Sendable, Equatable {
     /// Names of the separated voices ("S1" → "Jane Doe"), from `SpeakerNaming` or set by you; unnamed voices are
     /// "Speaker N" in the Transcript.
     public var speakerNames: [String: String]?
+    /// The voices you named yourself (Meeting window, Settings → Speakers): evidence from elsewhere never renames them.
+    public var speakersNamedByYou: [String]?
+    /// How sure the naming was (0…1) for each voice it named, here or from another Meeting, so stronger evidence later
+    /// may replace a weaker name. A named voice without one (named before this was kept) is left as it is.
+    public var speakerConfidence: [String: Double]?
 
     public init(state: State, startedAt: Date, language: String? = nil) {
         self.state = state
