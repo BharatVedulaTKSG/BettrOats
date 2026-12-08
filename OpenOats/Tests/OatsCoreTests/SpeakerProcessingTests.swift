@@ -92,6 +92,29 @@ struct FakeSeparator: SpeakerSeparator {
         #expect(Processing.notes(ofMeetingFile: try ws.onlyMeetingFile()).isEmpty)
     }
 
+    @Test func aPersonRenamedInSettingsIsRenamedEverywhere() async throws {
+        let folder = try ws.recordedMeeting(seconds: 12)
+        _ = try await Processing.run(folder, options: options(FakeSeparator(separation: separation)))
+        try Processing.renameSpeaker(folder, from: "Speaker 2", to: "Ben O", voiceBookURL: voiceBook)
+        try Processing.renamePerson("Ben O", to: "Ben Okafor", in: [folder], voiceBookURL: voiceBook)
+        #expect(try ws.onlyMeetingFile().contains("[00:00:06] **Ben Okafor:** I'll take the release notes."))
+        #expect(try folder.readStatus().speakerNames?["S2"] == "Ben Okafor")
+        #expect(Set(VoiceBook.load(voiceBook).voices.keys) == ["Ben Okafor"])
+    }
+
+    @Test func voiceBookMergesAndTidies() {
+        var book = VoiceBook()
+        book.voices = ["Ana": .init(embedding: [1, 0], samples: 1), "Ana Silva": .init(embedding: [0, 1], samples: 3),
+                       "On Hold": .init(embedding: [1, 1], samples: 1), "Cho Park External": .init(embedding: [1, 0], samples: 2)]
+        book.rename("Ana", to: "Ana Silva")
+        #expect(book.voices["Ana Silva"] == .init(embedding: [0.25, 0.75], samples: 4))
+        let changed = book.tidy()
+        #expect(changed)
+        #expect(Set(book.voices.keys) == ["Ana Silva", "Cho Park"])
+        let again = book.tidy()
+        #expect(!again)
+    }
+
     @Test func aFailedSeparationKeepsThem() async throws {
         let folder = try ws.recordedMeeting(seconds: 12)
         let status = try await Processing.run(folder, options: options(FakeSeparator(separation: separation, fails: true)))
@@ -121,9 +144,14 @@ struct FakeSeparator: SpeakerSeparator {
             folder.appendTeamsSignal(TeamsSnapshot(t: t, people: [
                 .init(name: "Ana Silva left the meeting", muted: false), .init(name: "Has control of production tools", muted: false),
                 .init(name: "Ben Okafor", muted: true), .init(name: "Me Myself", muted: false),
+                .init(name: "Content shared by Ben Okafor", muted: false), .init(name: "On Hold", muted: false),
+                .init(name: "Cho Park External familiar", muted: true),
             ], me: "Me Myself"))
         }
-        #expect(folder.teamsParticipants() == ["Ben Okafor"])
+        #expect(folder.teamsParticipants() == ["Ben Okafor", "Cho Park"])
+        #expect(TeamsSnapshot.personName("Ana Silva (Guest)") == "Ana Silva")
+        #expect(TeamsSnapshot.personName("Ana Silva, Unverified") == "Ana Silva")
+        #expect(TeamsSnapshot.personName("Guest") == "Guest")
         let status = try await Processing.run(folder, options: options(FakeSeparator(separation: separation)))
         #expect(!(status.speakerNames ?? [:]).values.contains { $0.contains("left the meeting") })
     }

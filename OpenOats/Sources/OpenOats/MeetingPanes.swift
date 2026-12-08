@@ -403,8 +403,8 @@ private struct SpeakerCard: View {
 
 // MARK: Floating controls
 
-/// Find in the transcript: a glass capsule with the field, the match count and a close button.
-struct SearchCapsule: View {
+/// Find in the transcript, inside the toolbar: the field and the match count. The toolbar's button closes it.
+struct SearchField: View {
     @Binding var query: String
     let matches: Int
     let close: () -> Void
@@ -412,20 +412,16 @@ struct SearchCapsule: View {
 
     var body: some View {
         HStack(spacing: Theme.s2) {
-            Image(systemName: "magnifyingglass").foregroundStyle(Theme.ink3)
             TextField("Find in transcript", text: $query)
-                .textFieldStyle(.plain).font(Theme.ui).frame(width: 200)
+                .textFieldStyle(.plain).font(Theme.ui).frame(width: 180)
                 .focused($focused)
                 .onExitCommand(perform: close)
             if !query.isEmpty {
                 Text(matches == 1 ? "1 line" : "\(matches) lines").font(Theme.meta).monospacedDigit().foregroundStyle(Theme.ink3)
                     .fixedSize()
             }
-            Button(action: close) { Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.ink3) }
-                .buttonStyle(.plain).help("Close (Esc)").accessibilityLabel("Close search")
         }
-        .padding(.horizontal, Theme.s3).frame(height: 34)
-        .glassTile(radius: 17)
+        .padding(.leading, Theme.s3).padding(.trailing, Theme.s1)
         .onAppear { focused = true }
     }
 }

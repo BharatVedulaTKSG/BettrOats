@@ -87,7 +87,18 @@ extension TeamsSnapshot {
         let n = name.lowercased()
         return ["left the meeting", "joined the meeting", "has left", "has joined", "control of", "is presenting",
                 "stopped presenting", "raised their hand", "raised a hand", "lobby", "was admitted", "was removed",
-                "is recording", "started recording", "stopped recording", "transcription"].contains { n.contains($0) }
+                "is recording", "started recording", "stopped recording", "transcription", "content shared by",
+                "is sharing", "shared content", "screen sharing"].contains { n.contains($0) }
+            || ["on hold", "unknown", "guest"].contains(n.trimmingCharacters(in: .whitespaces))
+    }
+
+    /// Teams tags a person's tile ("Ana Silva External", "Ana Silva (Guest)", "Ana Silva, Unverified"): the name alone.
+    public static func personName(_ name: String) -> String {
+        let tags: Set<String> = ["external", "guest", "unverified", "familiar", "organizer", "organiser", "presenter", "attendee"]
+        var words = name.replacingOccurrences(of: #"\s*\([^)]*\)"#, with: "", options: .regularExpression)
+            .split(whereSeparator: { $0 == " " || $0 == "," }).map(String.init)
+        while words.count > 1, let last = words.last, tags.contains(last.lowercased()) { words.removeLast() }
+        return words.joined(separator: " ")
     }
 }
 
@@ -101,6 +112,7 @@ extension MeetingFolder {
         return data.split(separator: 0x0A).compactMap { line in
             guard var snapshot = try? decoder.decode(TeamsSnapshot.self, from: Data(line)) else { return nil }
             snapshot.people.removeAll { TeamsSnapshot.isNotice($0.name) }
+            for i in snapshot.people.indices { snapshot.people[i].name = TeamsSnapshot.personName(snapshot.people[i].name) }
             return snapshot
         }
     }
@@ -169,6 +181,25 @@ public struct VoiceBook: Codable, Sendable, Equatable {
     }
 
     public mutating func forget(_ name: String) { voices[name] = nil }
+
+    /// `old` is now called `new`; when `new` is already known the two signatures merge, weighted by sightings.
+    public mutating func rename(_ old: String, to new: String) {
+        guard old != new, let voice = voices.removeValue(forKey: old) else { return }
+        guard let other = voices[new], other.embedding.count == voice.embedding.count else { voices[new] = voice; return }
+        let a = Float(voice.samples), b = Float(other.samples)
+        voices[new] = Voice(embedding: zip(voice.embedding, other.embedding).map { ($0 * a + $1 * b) / max(1, a + b) },
+                            samples: voice.samples + other.samples)
+    }
+
+    /// Voices saved under a Teams notice ("On Hold", a share tile) are forgotten; a tagged name ("Ana Silva External")
+    /// becomes the name alone. True when anything changed.
+    public mutating func tidy() -> Bool {
+        let before = self
+        for name in voices.keys {
+            if TeamsSnapshot.isNotice(name) { forget(name) } else { rename(name, to: TeamsSnapshot.personName(name)) }
+        }
+        return self != before
+    }
 
     /// Similarity (cosine, −1…1) of `embedding` to each known voice.
     public func similarity(_ embedding: [Float]) -> [String: Double] {

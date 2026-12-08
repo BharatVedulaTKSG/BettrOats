@@ -263,6 +263,20 @@ public enum Processing {
         }
     }
 
+    /// Renames a remembered person everywhere: in every finished Meeting that names them, and in the voice book.
+    public static func renamePerson(_ old: String, to new: String, in folders: [MeetingFolder], voiceBookURL: URL) throws {
+        let new = new.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !new.isEmpty, new != old, old != "You" else { return }
+        for folder in folders {
+            guard let status = try? folder.readStatus(), status.state == .done,
+                  status.speakerNames?.values.contains(old) == true else { continue }
+            try renameSpeaker(folder, from: old, to: new, voiceBookURL: nil)
+        }
+        var book = VoiceBook.load(voiceBookURL)
+        book.rename(old, to: new)
+        try book.save(voiceBookURL)
+    }
+
     /// Relabels one stretch of the transcript, the line at `time` (`hh:mm:ss`) and the lines straight after it from
     /// the same speaker, for when one voice label covers two people. The rest of `old`'s lines, the voice's name and
     /// the remembered voices stay as they are.

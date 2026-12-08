@@ -385,17 +385,11 @@ struct MeetingDetail<Actions: View>: View {
             ScrollView {
                 TranscriptPane(turns: file.turns, tints: file.tints, query: searching ? query : "", menu: speakerMenu)
                     .frame(maxWidth: Theme.measure, alignment: .leading)
-                    .padding(.horizontal, Theme.s6).padding(.top, searching ? 48 : 0).padding(.bottom, Theme.s8)
+                    .padding(.horizontal, Theme.s6).padding(.bottom, Theme.s8)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.025)],
                                  startPoint: .top, endPoint: .bottom))
-            .overlay(alignment: .top) {
-                if searching {
-                    SearchCapsule(query: $query, matches: matches(file)) { closeSearch() }
-                        .padding(.top, Theme.s2).transition(Theme.rise)
-                }
-            }
         }
     }
 
@@ -415,9 +409,13 @@ struct MeetingDetail<Actions: View>: View {
     /// Names to offer for a speaker: the people Teams showed in this call, then voices you've named before.
     private var speakerMenu: MeetingFileView.SpeakerMenu? {
         guard let folder = entry.folder, !entry.isBusy, entry.state == .done else { return nil }
-        let teams = folder.teamsParticipants()
-        let known = VoiceBook.load().voices.keys.sorted().filter { !teams.contains($0) }
-        return MeetingFileView.SpeakerMenu(names: teams + known) { old, new in
+        // Only people: never a Teams notice or share tile, and without Teams' tags ("External", "Guest").
+        var names: [String] = []
+        for name in folder.teamsParticipants() + VoiceBook.load().voices.keys.sorted() where !TeamsSnapshot.isNotice(name) {
+            let person = TeamsSnapshot.personName(name)
+            if !person.isEmpty, !names.contains(person) { names.append(person) }
+        }
+        return MeetingFileView.SpeakerMenu(names: names) { old, new in
             do {
                 try Processing.renameSpeaker(folder, from: old, to: new, voiceBookURL: VoiceBook.defaultURL)
                 fileVersion += 1
@@ -568,13 +566,17 @@ struct MeetingDetail<Actions: View>: View {
 
     private var toolbar: some View {
         HStack(spacing: 2) {
+            if searching, let file {
+                SearchField(query: $query, matches: matches(file)) { closeSearch() }
+                    .transition(.opacity.combined(with: .move(edge: .trailing)))
+            }
             Button {
                 if searching { closeSearch() } else {
                     if pane == .notes { pane = .transcript }
                     searching = true
                 }
-            } label: { Image(systemName: "magnifyingglass") }
-                .help("Find in transcript (⌘F)").accessibilityLabel("Find in transcript")
+            } label: { Image(systemName: searching ? "xmark" : "magnifyingglass").contentTransition(.symbolEffect(.replace)) }
+                .help(searching ? "Close (Esc)" : "Find in transcript (⌘F)").accessibilityLabel(searching ? "Close search" : "Find in transcript")
                 .keyboardShortcut("f", modifiers: .command)
                 .disabled(file == nil)
             Button { showsSpeakers.toggle() } label: { Image(systemName: "person.2") }

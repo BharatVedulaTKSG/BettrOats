@@ -58,6 +58,8 @@ final class AppModel: ObservableObject {
     func launch() {
         Migration.runIfNeeded(settings)
         for folder in store.list() { Processing.repairNoticeNames(folder, voiceBookURL: VoiceBook.defaultURL) }
+        var book = VoiceBook.load()
+        if book.tidy() { try? book.save() }
         for meeting in store.recoverInterruptedMeetings() {
             nameFromCalendar(meeting.folder)
             Notifier.post(meeting.message, "Its Meeting file will be marked as interrupted.", meeting: meeting.folder.id)
