@@ -86,3 +86,36 @@ public struct CalendarEvent: Sendable, Equatable {
         }?.0
     }
 }
+
+extension CalendarEvent {
+    /// The meetings Up next lists, soonest first: not over, and started no more than 10 minutes ago. A meeting that
+    /// sits in two calendars (an invite copied to a second account, a forwarded copy) is one row: the same title at
+    /// the same time keeps the copy with a call link, then the one with more people.
+    public static func upNext(_ events: [CalendarEvent], now: Date, limit: Int = 4) -> [CalendarEvent] {
+        var rows: [CalendarEvent] = []
+        var index: [String: Int] = [:]
+        for event in events.sorted(by: { $0.start < $1.start }) where event.end > now && event.start > now - 600 {
+            let title = event.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let key = "\(title)@\(Int(event.start.timeIntervalSince1970))"
+            guard let i = index[key] else {
+                index[key] = rows.count
+                rows.append(event)
+                continue
+            }
+            let kept = rows[i]
+            let richer = kept.callLink == nil && event.callLink != nil
+                || (kept.callLink == nil) == (event.callLink == nil) && event.attendees.count > kept.attendees.count
+            if richer { rows[i] = event }
+        }
+        return Array(rows.prefix(limit))
+    }
+
+    /// The call app's name for a call link ("Teams", "Zoom"…), or nil for a link on another host.
+    public static func callProvider(for link: URL) -> String? {
+        let host = link.host?.lowercased() ?? ""
+        let names: [(String, String)] = [("teams.microsoft.com", "Teams"), ("teams.live.com", "Teams"), ("zoom.us", "Zoom"),
+                                         ("meet.google.com", "Meet"), ("webex.com", "Webex"), ("whereby.com", "Whereby"),
+                                         ("around.co", "Around"), ("facetime.apple.com", "FaceTime")]
+        return names.first { host == $0.0 || host.hasSuffix("." + $0.0) }?.1
+    }
+}

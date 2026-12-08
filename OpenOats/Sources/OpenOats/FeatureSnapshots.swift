@@ -75,15 +75,24 @@ enum FeatureSnapshots {
     /// Steps that drive the main window (select a person, open a prep note…) and photograph it.
     static var steps: [(URL) async -> Void] { [choosePersonStep, openPrepStep, trashOldest, onboardingStep, sampleStep, screensStep] }
 
-    /// Made-up upcoming meetings for Up next.
+    /// Made-up upcoming meetings for Up next: one on now, one soon, a copy of the first from a second calendar (shown
+    /// once), and two tomorrow, one with a long title.
     static let demoEvents: [CalendarEvent] = {
         let now = Date(), calendar = Calendar.current
         let tomorrow = calendar.date(bySettingHour: 10, minute: 0, second: 0, of: calendar.date(byAdding: .day, value: 1, to: now)!)!
+        let standUp = now - 6 * 60
         return [
-            CalendarEvent(title: "Keycloak migration stand-up", start: now + 25 * 60, end: now + 55 * 60, withOthers: true, id: "demo-1",
+            CalendarEvent(title: "Keycloak migration stand-up", start: standUp, end: standUp + 30 * 60, withOthers: true, id: "demo-1",
                           callLink: URL(string: "https://teams.microsoft.com/l/meetup-join/demo"), attendees: ["jane@example.com", "marcus@example.com"]),
+            CalendarEvent(title: "Keycloak migration stand-up", start: standUp, end: standUp + 30 * 60, withOthers: true, id: "demo-1-copy"),
+            CalendarEvent(title: "Release checklist", start: now + 8 * 60, end: now + 38 * 60, withOthers: true, id: "demo-3",
+                          callLink: URL(string: "https://acme.zoom.us/j/123"), attendees: ["alex@example.com", "jane@example.com", "marcus@example.com"]),
             CalendarEvent(title: "Design review with Jane Cooper", start: tomorrow, end: tomorrow + 1800, withOthers: true, id: "demo-2",
                           attendees: ["jane@example.com"]),
+            CalendarEvent(title: "Quarterly planning: roadmap, hiring and the onboarding redesign for the next release",
+                          start: tomorrow + 5400, end: tomorrow + 9000, withOthers: true, id: "demo-4",
+                          callLink: URL(string: "https://meet.google.com/abc-defg-hij"),
+                          attendees: (1...7).map { "person\($0)@example.com" }),
         ]
     }()
 

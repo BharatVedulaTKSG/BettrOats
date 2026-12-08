@@ -1,84 +1,66 @@
 import OatsCore
 import SwiftUI
 
-/// The sidebar's People: everyone in your Meetings and the voices you've named. Choosing someone shows only the
-/// Meetings with them; choosing them again (or ✕) shows all.
-struct PeopleSection: View {
+/// The sidebar header's people filter: everyone in your Meetings, most Meetings first. Choosing someone shows only
+/// the Meetings with them; choosing them again, All Meetings, or the chip's ✕ shows all. The full list, with voices,
+/// is Settings → People.
+struct PeopleFilter: View {
     let people: [PeopleIndex.Person]
     @Binding var selected: String?
-    @State private var showsAll = false
-    static let collapsed = 4
-
-    private var shown: [PeopleIndex.Person] {
-        guard !showsAll, people.count > Self.collapsed + 1 else { return people }
-        var top = Array(people.prefix(Self.collapsed))
-        if let selected, !top.contains(where: { $0.name == selected }), let person = people.first(where: { $0.name == selected }) {
-            top.append(person)
-        }
-        return top
-    }
 
     var body: some View {
         if !people.isEmpty {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(alignment: .firstTextBaseline) {
-                    SidebarEyebrow(text: "People")
-                    Spacer()
-                    if people.count > Self.collapsed + 1 {
-                        Button(showsAll ? "Show Less" : "Show All \(people.count)") { withAnimation(Theme.gentle) { showsAll.toggle() } }
-                            .buttonStyle(.plain).font(Theme.caption.weight(.medium)).foregroundStyle(Theme.ink3)
-                            .padding(.trailing, Theme.s3)
+            Menu {
+                Button { choose(nil) } label: {
+                    if selected == nil { Label("All Meetings", systemImage: "checkmark") } else { Text("All Meetings") }
+                }
+                Section("With") {
+                    ForEach(people) { person in
+                        Button { choose(person.name) } label: {
+                            let text = "\(person.name)  \(person.meetings.count)"
+                            if selected == person.name { Label(text, systemImage: "checkmark") } else { Text(text) }
+                        }
                     }
                 }
-                ForEach(shown) { person in
-                    PersonRow(person: person, selected: selected == person.name) {
-                        withAnimation(Theme.snappy) { selected = selected == person.name ? nil : person.name }
-                    }
-                    .transition(Theme.rise)
-                }
+            } label: {
+                Image(systemName: selected == nil ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
+                    .foregroundStyle(selected == nil ? Theme.ink3 : Theme.accent)
             }
-            .padding(.bottom, Theme.s2)
-            .accessibilityElement(children: .contain)
+            .menuStyle(.button)
+            .menuIndicator(.hidden)
+            .buttonStyle(QuietButtonStyle(square: true))
+            .fixedSize()
+            .help(selected.map { "Showing Meetings with \($0)" } ?? "Show only the Meetings with someone")
+            .accessibilityLabel("Filter by person")
+            .accessibilityValue(selected ?? "All Meetings")
             .accessibilityIdentifier("meetings.people")
         }
     }
+
+    private func choose(_ name: String?) {
+        withAnimation(Theme.snappy) { selected = selected == name ? nil : name }
+    }
 }
 
-private struct PersonRow: View {
-    let person: PeopleIndex.Person
-    let selected: Bool
-    let choose: () -> Void
-    @State private var hover = false
+/// "With Jane Cooper ✕" under the header while the list is filtered to one person.
+struct PersonFilterChip: View {
+    let name: String
+    let clear: () -> Void
 
     var body: some View {
-        Button(action: choose) {
-            HStack(spacing: Theme.s2) {
-                Text(PersonRow.initials(person.name)).font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.onFill)
-                    .frame(width: 20, height: 20).background(Circle().fill(PersonRow.tint(person.name)))
-                    .accessibilityHidden(true)
-                Text(person.name).font(Theme.ui).foregroundStyle(Theme.ink).lineLimit(1)
-                if person.remembered {
-                    Image(systemName: "waveform").font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.ink3)
-                        .help("Voice remembered: recognised in your next Meetings")
-                }
-                Spacer(minLength: Theme.s1)
-                if selected {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.ink3).help("Show all Meetings")
-                } else {
-                    Text("\(person.meetings.count)").font(Theme.meta).monospacedDigit().foregroundStyle(Theme.ink3)
-                }
-            }
-            .padding(.horizontal, Theme.s3).frame(height: 30)
-            .background(RoundedRectangle(cornerRadius: Theme.r2, style: .continuous)
-                .fill(selected ? Theme.accent.opacity(0.14) : Theme.ink.opacity(hover ? 0.04 : 0)))
-            .contentShape(Rectangle())
+        HStack(spacing: Theme.s1 + 2) {
+            Text(PersonFilterChip.initials(name)).font(Theme.caption.weight(.bold)).foregroundStyle(Theme.onFill)
+                .frame(width: 20, height: 20).background(Circle().fill(PersonFilterChip.tint(name)))
+                .accessibilityHidden(true)
+            Text("With \(name)").font(Theme.meta.weight(.medium)).foregroundStyle(Theme.ink).lineLimit(1)
+            Button(action: clear) { Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.ink3) }
+                .buttonStyle(.plain)
+                .help("Show all Meetings")
+                .accessibilityLabel("Show all Meetings")
         }
-        .buttonStyle(.plain)
-        .onHover { hover = $0 }
-        .animation(Theme.fade, value: hover)
-        .accessibilityLabel("\(person.name), \(person.meetings.count) Meeting\(person.meetings.count == 1 ? "" : "s")")
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityHint(selected ? "Shows all Meetings" : "Shows only Meetings with \(person.name)")
+        .padding(.leading, 3).padding(.trailing, Theme.s2).frame(height: 26)
+        .background(Capsule().fill(Theme.accent.opacity(0.14)))
+        .accessibilityElement(children: .contain)
     }
 
     static func initials(_ name: String) -> String {

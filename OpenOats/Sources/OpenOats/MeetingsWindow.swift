@@ -10,7 +10,7 @@ struct MeetingsWindow: View {
     @State private var deleting: MeetingEntry?
     @State private var problem: String?
     @State private var dropping = false
-    /// Everyone in the Meetings (People section), and the one whose Meetings the list shows; nil shows all.
+    /// Everyone in the Meetings (the header's people filter), and the one whose Meetings the list shows; nil shows all.
     @State private var people: [PeopleIndex.Person] = []
     @State private var person: String?
     @StateObject private var upNext = UpNextModel.shared
@@ -64,19 +64,24 @@ struct MeetingsWindow: View {
 
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline) {
+            HStack(alignment: .center, spacing: Theme.s2) {
                 Text("Meetings").font(Theme.heading).foregroundStyle(Theme.ink).accessibilityAddTraits(.isHeader)
                 Spacer()
                 if !entries.isEmpty { Text("\(listed.count)").font(Theme.meta).monospacedDigit().foregroundStyle(Theme.ink3) }
+                PeopleFilter(people: people, selected: $person)
             }
-            .padding(.horizontal, Theme.s5).padding(.top, 44).padding(.bottom, Theme.s3)
+            .padding(.leading, Theme.s5).padding(.trailing, Theme.s4).padding(.top, 44).padding(.bottom, Theme.s3)
+            if let person {
+                PersonFilterChip(name: person) { withAnimation(Theme.snappy) { self.person = nil } }
+                    .padding(.horizontal, Theme.s5).padding(.bottom, Theme.s2)
+                    .transition(Theme.rise)
+            }
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 2, pinnedViews: .sectionHeaders) {
                         UpNextSection(model: upNext, selected: preparing?.id) { event in
                             withAnimation(Theme.snappy) { preparing = event }
                         }
-                        PeopleSection(people: people, selected: $person)
                         ForEach(Self.days(listed), id: \.0) { day, rows, recent in
                             Section {
                                 ForEach(rows) { row($0, recent: recent) }

@@ -106,6 +106,8 @@ struct PillButtonStyle: ButtonStyle {
     var tint: Color = Theme.accent
     var filled = true
     var wide = false
+    /// A smaller pill for dense rows: 24 tall, metadata-sized text.
+    var small = false
 
     func makeBody(configuration: Configuration) -> some View { Pill(configuration: configuration, style: self) }
 
@@ -117,9 +119,9 @@ struct PillButtonStyle: ButtonStyle {
 
         var body: some View {
             configuration.label
-                .font(Theme.uiStrong)
+                .font(style.small ? Theme.meta.weight(.semibold) : Theme.uiStrong)
                 .foregroundStyle(style.filled ? Theme.onFill : style.tint)
-                .padding(.horizontal, Theme.s4).frame(height: 32)
+                .padding(.horizontal, style.small ? Theme.s2 + 2 : Theme.s4).frame(height: style.small ? 24 : 32)
                 .frame(maxWidth: style.wide ? .infinity : nil)
                 .background(Capsule().fill(style.tint.opacity(style.filled ? (hover ? 0.9 : 1) : (hover ? 0.18 : 0.12))))
                 .brightness(configuration.isPressed ? -0.06 : 0)
