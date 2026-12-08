@@ -72,6 +72,7 @@ final class AppModel: ObservableObject {
             refreshQueue()
         }
         store.pruneStalePreps()
+        CallStartPrompt.shared.watchCalendar()
         watchCalls()
         watchSleep()
     }
@@ -142,7 +143,7 @@ final class AppModel: ObservableObject {
             // Recording started before joining: the recording is of this Call, and ends with it.
             if recorder != nil, recordingCall == nil { recordingCall = call }
             // One prompt per Call, and none while recording: a Call that was recorded, or answered, isn't asked again.
-            if recorder == nil, settings.load().askToRecordCalls { CallPrompt.post(call) }
+            if recorder == nil, settings.load().askToRecordCalls { CallStartPrompt.shared.ask(call) }
         case let .ended(call):
             calls.removeAll { $0 == call }
             CallPrompt.withdraw([call])

@@ -112,3 +112,18 @@ import Testing
         #expect(found?.attendees == ["jane@example.com"])
     }
 }
+
+@Suite struct CallPromptScheduleTests {
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    func event(_ id: String, in seconds: TimeInterval, link: String? = "https://teams.microsoft.com/l/x") -> CalendarEvent {
+        CalendarEvent(title: id, start: now + seconds, end: now + seconds + 1800, withOthers: true, id: id, callLink: link.flatMap(URL.init))
+    }
+
+    @Test func promptsAMinuteBeforeEventsWithACallLink() {
+        let events = [event("soon", in: 45), event("later", in: 300), event("nolink", in: 30, link: nil),
+                      event("started", in: -30), event("long-started", in: -600)]
+        #expect(CalendarEvent.dueForPrompt(events, now: now, prompted: []).map(\.id) == ["started", "soon"])
+        #expect(CalendarEvent.dueForPrompt(events, now: now, prompted: ["soon"]).map(\.id) == ["started"])
+        #expect(CalendarEvent.dueForPrompt(events, now: now, prompted: [], mutedApps: ["com.microsoft.teams2"]).isEmpty)
+    }
+}

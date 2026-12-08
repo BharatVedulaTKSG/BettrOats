@@ -33,6 +33,8 @@ enum FeatureSnapshots {
                 .buttonStyle(QuietButtonStyle()).frame(width: 240))),
             ("after-meeting", AnyView(AfterMeetingBar(file: demoFile, date: .now, duration: 1800, tasks: 2).frame(width: 420))),
             ("after-meeting-narrow", AnyView(AfterMeetingBar(file: demoFile, date: .now, duration: 1800, tasks: 2).frame(width: 300))),
+            ("prompt-calendar", AnyView(CallPromptCard(kind: .calendar(demoEvents[0]), record: {}, later: {}, mute: {}))),
+            ("prompt-call", AnyView(CallPromptCard(kind: .call(CallApp.named("com.microsoft.teams2")!), record: {}, later: {}, mute: {}))),
             ("transcript-select", AnyView(transcriptSelecting.frame(width: 560))),
             ("remove-lines", AnyView(RemoveLinesSheet(count: 2, hasAudio: true, remove: { _ in }, cancel: {}))),
         ]

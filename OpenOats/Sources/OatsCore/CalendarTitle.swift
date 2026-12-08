@@ -56,6 +56,19 @@ public struct CalendarEvent: Sendable, Equatable {
         match(for: recording, in: events).map { $0.title.trimmingCharacters(in: .whitespacesAndNewlines) }
     }
 
+    /// Events to prompt for now: with a call link, starting within `lead` seconds (or started under a minute ago),
+    /// not prompted before, and not on a call app you muted. Soonest first.
+    public static func dueForPrompt(_ events: [CalendarEvent], now: Date, lead: TimeInterval = 60, prompted: Set<String>,
+                                    mutedApps: [String] = []) -> [CalendarEvent] {
+        events.filter { event in
+            guard let link = event.callLink, !prompted.contains(event.id), event.end > now else { return false }
+            if let app = callAppID(for: link), mutedApps.contains(app) { return false }
+            let until = event.start.timeIntervalSince(now)
+            return until <= lead && until > -60
+        }
+        .sorted { $0.start < $1.start }
+    }
+
     /// The event a recording was part of, by the same rule as `title(for:in:)`.
     public static func match(for recording: DateInterval, in events: [CalendarEvent]) -> CalendarEvent? {
         let candidates = events.compactMap { event -> (CalendarEvent, TimeInterval)? in
