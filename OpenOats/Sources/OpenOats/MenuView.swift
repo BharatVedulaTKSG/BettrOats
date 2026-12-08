@@ -73,6 +73,7 @@ struct MenuView: View {
             openSettings: { act { AppActions.openSettings() } },
             openLiveWindow: { act { AppActions.openLiveWindow() } },
             checkForUpdates: { act { Updater.shared.check() } },
+            about: { act { AppActions.openAbout() } },
             quit: { NSApp.terminate(nil) })
     }
 
@@ -133,10 +134,11 @@ struct MenuPanel: View {
         var openSettings: @MainActor () -> Void
         var openLiveWindow: @MainActor () -> Void
         var checkForUpdates: @MainActor () -> Void
+        var about: @MainActor () -> Void
         var quit: @MainActor () -> Void
 
         static let none = Actions(record: {}, stop: {}, setup: {}, allowMic: {}, open: { _ in }, openMeetings: {},
-                                  openSettings: {}, openLiveWindow: {}, checkForUpdates: {}, quit: {})
+                                  openSettings: {}, openLiveWindow: {}, checkForUpdates: {}, about: {}, quit: {})
     }
 
     let state: State
@@ -452,6 +454,7 @@ struct MenuPanel: View {
             .keyboardShortcut("o")
             .help("Meetings (⌘O)")
             Spacer(minLength: 0)
+            FooterIcon(title: "About BettrOats", icon: "info.circle", action: actions.about)
             FooterIcon(title: "Settings", icon: "gearshape", key: ",", action: actions.openSettings)
             if state.updates { FooterIcon(title: "Check for Updates", icon: "arrow.down.circle", action: actions.checkForUpdates) }
             FooterIcon(title: "Quit BettrOats", icon: "power", key: "q", action: actions.quit)

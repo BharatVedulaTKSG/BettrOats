@@ -2,7 +2,7 @@ import AppKit
 import CoreImage
 import SwiftUI
 
-/// The newest release as a short tour: one feature per page, a picture of it over a blurred copy of itself, and a
+/// A release as a short tour: one feature per page, a picture of it over a blurred copy of itself, and a
 /// row of capsules that fill as the tour plays. Opens by itself once per release; again from the app menu or About.
 struct WhatsNewView: View {
     static let windowID = "whats-new"
@@ -36,6 +36,9 @@ struct WhatsNewView: View {
              text: "Liquid Glass throughout. Telugu and Hindi come out in English letters. And live subtitles go much easier on your battery.",
              picture: .symbols([("sparkles", "Liquid Glass"), ("character.bubble", "Telugu and Hindi"), ("battery.75percent", "Lighter on battery")])),
     ]
+
+    /// The release these pages tour. The tour opens by itself again only when this changes.
+    static let release = "2026-12-07"
 
     /// Seconds each page shows while the tour plays by itself.
     static let dwell: TimeInterval = 7
@@ -282,13 +285,14 @@ enum WhatsNew {
     /// Shown once per release to someone who has finished the welcome tour; a new install skips it.
     static func showIfNew() {
         let defaults = AppModel.shared.settings.defaults
-        guard let latest = Release.all.first?.date, defaults.string(forKey: seenKey) != latest else { return }
+        let latest = WhatsNewView.release
+        guard defaults.string(forKey: seenKey) != latest else { return }
         guard AppModel.shared.onboarded else { markSeen(); return }
         AppActions.openWhatsNew()
     }
 
     static func markSeen() {
-        AppModel.shared.settings.defaults.set(Release.all.first?.date, forKey: seenKey)
+        AppModel.shared.settings.defaults.set(WhatsNewView.release, forKey: seenKey)
     }
 
     /// The pictures ship in the app target's resource bundle. Found by hand rather than through `Bundle.module`, which
