@@ -23,6 +23,7 @@ enum Snapshots {
 
     private static func run(into folder: URL) async {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        if ProcessInfo.processInfo.environment["BETTROATS_SNAPSHOTS_ONLY"] == "menu" { return await MenuSnapshots.run(into: folder) }
         // `BETTROATS_SNAPSHOTS_ONLY=meetings`: just the Meetings window, drawn offscreen (no permission needed), wide
         // and narrow. For checking a layout change; the README pictures still come from the screen.
         // `BETTROATS_SNAPSHOTS_ONLY=about`: About and each page of What's New, drawn offscreen.
