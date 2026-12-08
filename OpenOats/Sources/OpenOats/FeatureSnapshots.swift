@@ -73,7 +73,7 @@ enum FeatureSnapshots {
     }
 
     /// Steps that drive the main window (select a person, open a prep note…) and photograph it.
-    static var steps: [(URL) async -> Void] { [choosePersonStep, openPrepStep, trashOldest, onboardingStep, sampleStep] }
+    static var steps: [(URL) async -> Void] { [choosePersonStep, openPrepStep, trashOldest, onboardingStep, sampleStep, screensStep] }
 
     /// Made-up upcoming meetings for Up next.
     static let demoEvents: [CalendarEvent] = {
@@ -135,6 +135,39 @@ enum FeatureSnapshots {
         AppModel.shared.selection = sample.id
         await pause(1.5)
         draw(window, to: folder.appendingPathComponent("features-sample-meeting.png"))
+    }
+
+    /// Shared-screen snapshots: made-up slides (drawn here, nothing captured) put in the demo call's `screens/`.
+    static func screensStep(_ folder: URL) async {
+        guard let store = demoStore, let window = mainWindow,
+              let entry = store.entries(notesFolder: AppModel.shared.settings.load().notesFolder)
+                  .first(where: { $0.title == "Weekly Product Sync" }), let meeting = entry.folder else { return }
+        let slides: [(TimeInterval, String, [String])] = [
+            (0, "Weekly Product Sync", ["Agenda", "Release status", "Export timeouts"]),
+            (4, "Release status", ["Keycloak upgrade: done", "Login flow: passed QA", "Ship date: Thursday"]),
+            (9, "Export timeouts", ["Big workspaces time out", "Move export to a background job", "Owner: Marcus Lee"]),
+            (14, "Next steps", ["Export fix by Wednesday", "Confirm the release window"]),
+        ]
+        for (time, title, bullets) in slides {
+            let slide = VStack(alignment: .leading, spacing: 14) {
+                Text(title).font(.system(size: 34, weight: .bold))
+                ForEach(bullets, id: \.self) { Text("•  \($0)").font(.system(size: 22)) }
+                Spacer()
+                Text("Jane Cooper is presenting").font(.system(size: 14)).opacity(0.6)
+            }
+            .foregroundStyle(Color.black.opacity(0.85)).padding(40)
+            .frame(width: 800, height: 450, alignment: .topLeading).background(Color(red: 0.96, green: 0.95, blue: 0.92))
+            let renderer = ImageRenderer(content: slide)
+            renderer.scale = 2
+            if let image = renderer.cgImage { try? meeting.saveScreenSnapshot(image, at: time) }
+        }
+        AppModel.shared.selection = nil
+        await pause(0.5)
+        AppModel.shared.selection = entry.id
+        await pause(2)
+        draw(window, to: folder.appendingPathComponent("features-screens.png"))
+        await render(AnyView(ScreenStrip(shots: meeting.screenSnapshots(), time: 10, open: { _ in }).frame(width: 620)),
+                     to: folder.appendingPathComponent("features-screens-strip.png"))
     }
 
     static var mainWindow: NSWindow? {

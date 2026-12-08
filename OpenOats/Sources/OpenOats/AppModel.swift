@@ -170,6 +170,7 @@ final class AppModel: ObservableObject {
             startLive()
             startDraft()
             startTitles()
+            if let recorder, let startedAt { ShareSnapshots.shared.start(recorder.folder, startedAt: startedAt) }
         } catch {
             Notifier.post("Couldn't start recording", error.localizedDescription)
         }
@@ -269,6 +270,7 @@ final class AppModel: ObservableObject {
         muteTimer = nil
         signalTimer?.invalidate()
         signalTimer = nil
+        ShareSnapshots.shared.stop()
         mutedInCall = false
         teamsMute.reset()
         recordingTitle = nil

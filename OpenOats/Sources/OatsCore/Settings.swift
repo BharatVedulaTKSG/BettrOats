@@ -41,6 +41,9 @@ public struct Settings: Codable, Sendable, Equatable {
     public var teamsSpeakerNames = true
     /// Also read Teams' speaking ring from the call window's pixels (needs Screen Recording).
     public var teamsSpeakingRing = true
+    /// While recording a Teams call, keep a picture of the call window whenever what it shows changes (a new slide).
+    /// Off by default; needs Screen Recording.
+    public var shareSnapshots = false
 
     public init() {}
 
@@ -68,6 +71,7 @@ public struct Settings: Codable, Sendable, Equatable {
         separateSpeakers = try c.decodeIfPresent(Bool.self, forKey: .separateSpeakers) ?? true
         teamsSpeakerNames = try c.decodeIfPresent(Bool.self, forKey: .teamsSpeakerNames) ?? true
         teamsSpeakingRing = try c.decodeIfPresent(Bool.self, forKey: .teamsSpeakingRing) ?? true
+        shareSnapshots = try c.decodeIfPresent(Bool.self, forKey: .shareSnapshots) ?? false
     }
 
     /// The language a new Meeting is recorded in.

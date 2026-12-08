@@ -348,6 +348,8 @@ struct MeetingDetail<Actions: View>: View {
     /// Lines chosen for removal; nil when not choosing.
     @State private var chosenLines: Set<Int>?
     @State private var confirmingRemoval = false
+    /// Shared-screen snapshots in the Meeting folder.
+    @State private var shots: [ScreenSnapshot] = []
     /// In a narrow window the two panes take turns.
     @State private var pane = Pane.transcript
     @FocusState private var titleFocused: Bool
@@ -364,6 +366,12 @@ struct MeetingDetail<Actions: View>: View {
                     banner.padding(.top, Theme.s5)
                     if let file, player.ready {
                         AudioBar(player: player, turns: file.turns, tints: file.tints).padding(.top, Theme.s4).transition(Theme.rise)
+                    }
+                    if !shots.isEmpty {
+                        ScreenStrip(shots: shots, time: player.ready ? player.time : nil) { shot in
+                            if player.ready { player.play(from: shot.time) } else { NSWorkspace.shared.open(shot.url) }
+                        }
+                        .padding(.top, Theme.s4).transition(.opacity)
                     }
                     if file != nil, !wide {
                         Picker("Show", selection: $pane) { ForEach(Pane.allCases, id: \.self) { Text($0.rawValue) } }
@@ -406,6 +414,7 @@ struct MeetingDetail<Actions: View>: View {
         .animation(Theme.gentle, value: player.ready)
         .task(id: "\(entry.id)|\(entry.meetingFile?.path ?? "")|\(fileVersion)") {
             file = entry.meetingFile.flatMap { try? String(contentsOf: $0, encoding: .utf8) }.map(LoadedMeeting.init)
+            shots = entry.folder?.screenSnapshots() ?? []
         }
         .onChange(of: renaming, initial: true) { _, on in
             guard on else { return }
