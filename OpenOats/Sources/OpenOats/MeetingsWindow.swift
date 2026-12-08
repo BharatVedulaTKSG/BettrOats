@@ -289,6 +289,8 @@ extension MeetingEntry.State {
 }
 
 struct MeetingDetail<Actions: View>: View {
+    enum Pane: String, CaseIterable { case notes = "Notes", transcript = "Transcript" }
+
     let entry: MeetingEntry
     let recording: Bool
     let renaming: Bool
@@ -297,45 +299,117 @@ struct MeetingDetail<Actions: View>: View {
     let stop: () -> Void
     @ViewBuilder let actions: () -> Actions
     /// The Meeting file, read once per file and state change rather than on every render.
-    @State private var file: MeetingFileView?
+    @State private var file: LoadedMeeting?
     /// Bumped after renaming a speaker, to load the rewritten Meeting file.
     @State private var fileVersion = 0
     @State private var draft = ""
     @State private var copied = false
+    @State private var searching = false
+    @State private var query = ""
+    @State private var showsSpeakers = false
+    /// In a narrow window the two panes take turns.
+    @State private var pane = Pane.transcript
     @FocusState private var titleFocused: Bool
     @ObservedObject private var settings = SettingsModel.shared
 
     var body: some View {
-        ScrollView {
+        GeometryReader { geometry in
+            let wide = geometry.size.width >= 900
             VStack(alignment: .leading, spacing: 0) {
-                header.padding(.bottom, Theme.s5)
-                if showsCalendarTip { calendarTip.padding(.bottom, Theme.s5).transition(.opacity) }
-                banner
+                VStack(alignment: .leading, spacing: 0) {
+                    header
+                    if showsCalendarTip { calendarTip.padding(.top, Theme.s4).transition(.opacity) }
+                    banner.padding(.top, Theme.s5)
+                    if file != nil, !wide {
+                        Picker("Show", selection: $pane) { ForEach(Pane.allCases, id: \.self) { Text($0.rawValue) } }
+                            .pickerStyle(.segmented).labelsHidden().frame(width: 220).padding(.top, Theme.s4)
+                    }
+                }
+                .padding(.horizontal, Theme.s6).padding(.top, 60).padding(.bottom, Theme.s4)
                 if let file {
-                    file.transition(.opacity)
+                    if wide {
+                        HStack(alignment: .top, spacing: 0) {
+                            notes(file).frame(width: min(440, max(300, geometry.size.width * 0.4)))
+                            Theme.line.frame(width: 1).padding(.vertical, Theme.s4)
+                            transcript(file)
+                        }
+                    } else if pane == .notes {
+                        notes(file)
+                    } else {
+                        transcript(file)
+                    }
                 } else {
                     placeholder.frame(maxWidth: .infinity).padding(.top, Theme.s7).transition(.opacity)
+                    Spacer(minLength: 0)
                 }
             }
-            .frame(maxWidth: Theme.measure, alignment: .leading)
-            .padding(.horizontal, Theme.s6).padding(.top, 72).padding(.bottom, Theme.s8)
-            .frame(maxWidth: .infinity)
         }
-        .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.06)], startPoint: .top, endPoint: .bottom)
-            .padding(.top, -4))
         .overlay(alignment: .topTrailing) { toolbar.padding(.top, Theme.s3).padding(.trailing, Theme.s4) }
+        .overlay(alignment: .bottom) {
+            if entry.state == .recording {
+                RecordingPill(since: entry.date, stop: recording ? stop : nil).padding(.bottom, Theme.s5).transition(Theme.rise)
+            }
+        }
         .animation(Theme.gentle, value: entry.state)
         .animation(Theme.gentle, value: file == nil)
+        .animation(Theme.snappy, value: searching)
         .task(id: "\(entry.id)|\(entry.meetingFile?.path ?? "")|\(fileVersion)") {
-            let menu = speakerMenu
-            file = entry.meetingFile.flatMap { try? String(contentsOf: $0, encoding: .utf8) }
-                .map { MeetingFileView(markdown: $0, title: entry.title, speakerMenu: menu) }
+            file = entry.meetingFile.flatMap { try? String(contentsOf: $0, encoding: .utf8) }.map(LoadedMeeting.init)
         }
         .onChange(of: renaming, initial: true) { _, on in
             guard on else { return }
             draft = entry.title
             DispatchQueue.main.async { titleFocused = true }
         }
+    }
+
+    // MARK: Panes
+
+    private func notes(_ file: LoadedMeeting) -> some View {
+        VStack(alignment: .leading, spacing: Theme.s2) {
+            eyebrow("Notes").padding(.leading, 5)
+            NotesPane(folder: entry.folder, notes: file.notes, editable: entry.state == .done && entry.folder != nil && !entry.isBusy)
+                .id(entry.id)
+        }
+        .padding(.leading, Theme.s6 - 5).padding(.trailing, Theme.s5).padding(.bottom, Theme.s4)
+    }
+
+    private func transcript(_ file: LoadedMeeting) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .firstTextBaseline) {
+                eyebrow("Transcript")
+                Spacer()
+                Text("\(file.turns.count) lines").font(Theme.meta).monospacedDigit().foregroundStyle(Theme.ink3)
+            }
+            .frame(maxWidth: Theme.measure).padding(.horizontal, Theme.s6)
+            ScrollView {
+                TranscriptPane(turns: file.turns, tints: file.tints, query: searching ? query : "", menu: speakerMenu)
+                    .frame(maxWidth: Theme.measure, alignment: .leading)
+                    .padding(.horizontal, Theme.s6).padding(.top, searching ? 48 : 0).padding(.bottom, Theme.s8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.025)],
+                                 startPoint: .top, endPoint: .bottom))
+            .overlay(alignment: .top) {
+                if searching {
+                    SearchCapsule(query: $query, matches: matches(file)) { closeSearch() }
+                        .padding(.top, Theme.s2).transition(Theme.rise)
+                }
+            }
+        }
+    }
+
+    private func eyebrow(_ text: String) -> some View {
+        Text(text).font(Theme.eyebrow).textCase(.uppercase).tracking(0.6).foregroundStyle(Theme.ink3).accessibilityAddTraits(.isHeader)
+    }
+
+    private func matches(_ file: LoadedMeeting) -> Int {
+        file.turns.filter { $0.text.localizedCaseInsensitiveContains(query) || ($0.speaker?.localizedCaseInsensitiveContains(query) ?? false) }.count
+    }
+
+    private func closeSearch() {
+        searching = false
+        query = ""
     }
 
     /// Names to offer for a speaker: the people Teams showed in this call, then voices you've named before.
@@ -360,27 +434,75 @@ struct MeetingDetail<Actions: View>: View {
         }
     }
 
+    // MARK: Header
+
     private var header: some View {
         VStack(alignment: .leading, spacing: Theme.s2) {
-            HStack(spacing: Theme.s2) {
-                Text(entry.date.formatted(.dateTime.weekday(.wide).day().month(.wide).hour().minute()))
-                if let minutes = entry.minutes { Text("·").accessibilityHidden(true); Text("\(minutes) min") }
-            }
-            .font(Theme.meta).foregroundStyle(Theme.ink2)
+            Text(entry.date.formatted(.dateTime.weekday(.wide).day().month(.wide).hour().minute()))
+                .font(Theme.meta).foregroundStyle(Theme.ink2)
             if renaming {
                 TextField("Title", text: $draft)
-                    .textFieldStyle(.plain).font(Theme.title).foregroundStyle(Theme.ink)
+                    .textFieldStyle(.plain).font(Theme.serifTitle).foregroundStyle(Theme.ink)
                     .focused($titleFocused)
                     .onSubmit { rename(draft) }
                     .onExitCommand { rename(nil) }
                     .onChange(of: titleFocused) { _, focused in if !focused { rename(draft) } }
                     .overlay(alignment: .bottom) { Capsule().fill(Theme.accent).frame(height: 2).offset(y: 4) }
             } else {
-                Text(entry.title).font(Theme.title).foregroundStyle(Theme.ink).textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
+                Text(entry.title).font(Theme.serifTitle).foregroundStyle(Theme.ink).textSelection(.enabled)
+                    .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                    .padding(.trailing, 180)
                     .accessibilityAddTraits(.isHeader)
             }
+            chips.padding(.top, 2)
         }
+    }
+
+    /// Today · 4 people · 32 min. The people chip opens Speakers.
+    private var chips: some View {
+        HStack(spacing: Theme.s2) {
+            Text(Self.day(entry.date)).modifier(Chip())
+            if let minutes = entry.minutes { Text("\(minutes) min").monospacedDigit().modifier(Chip()) }
+            if let file, !file.speakers.isEmpty {
+                Button { showsSpeakers = true } label: {
+                    HStack(spacing: Theme.s1) {
+                        HStack(spacing: -5) {
+                            ForEach(file.speakers.prefix(4), id: \.self) { speaker in
+                                Circle().fill(file.tints[speaker] ?? Theme.ink3).frame(width: 9, height: 9)
+                                    .overlay(Circle().strokeBorder(Theme.canvas, lineWidth: 1.5))
+                            }
+                        }
+                        Text("\(file.speakers.count) \(file.speakers.count == 1 ? "person" : "people")")
+                    }
+                    .modifier(Chip(interactive: true))
+                }
+                .buttonStyle(.plain)
+                .help("Name the speakers")
+                .popover(isPresented: $showsSpeakers, arrowEdge: .bottom) {
+                    SpeakersPanel(meeting: file, folder: entry.folder, menu: speakerMenu)
+                }
+            }
+        }
+    }
+
+    private struct Chip: ViewModifier {
+        var interactive = false
+        @State private var hover = false
+
+        func body(content: Content) -> some View {
+            content.font(Theme.meta).foregroundStyle(Theme.ink2)
+                .padding(.horizontal, Theme.s2).frame(height: 22)
+                .background(Capsule().fill(Theme.ink.opacity(interactive && hover ? 0.1 : 0.06)))
+                .contentShape(Capsule())
+                .onHover { hover = $0 }
+                .animation(Theme.fade, value: hover)
+        }
+    }
+
+    static func day(_ date: Date) -> String {
+        let calendar = Calendar.current
+        return calendar.isDateInToday(date) ? "Today" : calendar.isDateInYesterday(date) ? "Yesterday"
+            : date.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated))
     }
 
     /// Offered once, on a finished Meeting, until the user turns calendar titles on or says Not Now.
@@ -427,11 +549,8 @@ struct MeetingDetail<Actions: View>: View {
                 Circle().fill(Theme.recording).frame(width: 12, height: 12)
                     .background(Circle().fill(Theme.recording.opacity(0.15)).frame(width: 32, height: 32))
                     .padding(.bottom, Theme.s2)
-                Text(entry.date, style: .timer).font(Theme.clock).foregroundStyle(Theme.ink)
-                Text("Recording. The Meeting file appears here after you stop.").font(Theme.ui).foregroundStyle(Theme.ink2)
-                if recording {
-                    Button("Stop Recording", action: stop).buttonStyle(PillButtonStyle(tint: Theme.recording)).padding(.top, Theme.s2)
-                }
+                Text("Recording").font(Theme.display).foregroundStyle(Theme.ink)
+                Text("The Meeting file appears here after you stop.").font(Theme.ui).foregroundStyle(Theme.ink2)
             case .processing:
                 ProcessingBar(running: true).frame(width: 160).padding(.bottom, Theme.s2)
                 Text("Processing").font(Theme.display).foregroundStyle(Theme.ink)
@@ -449,6 +568,18 @@ struct MeetingDetail<Actions: View>: View {
 
     private var toolbar: some View {
         HStack(spacing: 2) {
+            Button {
+                if searching { closeSearch() } else {
+                    if pane == .notes { pane = .transcript }
+                    searching = true
+                }
+            } label: { Image(systemName: "magnifyingglass") }
+                .help("Find in transcript (⌘F)").accessibilityLabel("Find in transcript")
+                .keyboardShortcut("f", modifiers: .command)
+                .disabled(file == nil)
+            Button { showsSpeakers.toggle() } label: { Image(systemName: "person.2") }
+                .help("Name the speakers").accessibilityLabel("Speakers")
+                .disabled(file?.speakers.isEmpty ?? true)
             Button {
                 copyFile()
             } label: {
@@ -470,6 +601,8 @@ struct MeetingDetail<Actions: View>: View {
         }
         .buttonStyle(QuietButtonStyle(square: true))
         .foregroundStyle(Theme.ink2)
+        .padding(.horizontal, 4).frame(height: 36)
+        .glassTile(radius: 18)
     }
 
     private func copyFile() {

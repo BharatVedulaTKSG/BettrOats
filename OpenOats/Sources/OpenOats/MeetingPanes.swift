@@ -1,0 +1,457 @@
+import AVFoundation
+import AppKit
+import OatsCore
+import SwiftUI
+
+/// One timed line of a Meeting file's transcript.
+struct TranscriptTurn: Identifiable, Hashable {
+    let id: Int
+    let time: String
+    let speaker: String?
+    let text: String
+    let continued: Bool
+
+    /// `01:02:03` → 3723.
+    var seconds: TimeInterval {
+        time.split(separator: ":").reduce(0) { $0 * 60 + (TimeInterval($1) ?? 0) }
+    }
+
+    static func parse(_ markdown: String) -> [TranscriptTurn] {
+        var turns: [TranscriptTurn] = []
+        for block in MeetingFileView.parse(markdown) {
+            if case let .turn(time, speaker, text, continued) = block {
+                turns.append(TranscriptTurn(id: turns.count, time: time, speaker: speaker, text: text, continued: continued))
+            }
+        }
+        return turns
+    }
+}
+
+/// What the window shows of a Meeting file: its Notes and its transcript, read once per file change.
+struct LoadedMeeting: Equatable {
+    let notes: String
+    let turns: [TranscriptTurn]
+    /// Everyone who speaks, in order of first line; You first when You speak.
+    let speakers: [String]
+
+    init(markdown: String) {
+        notes = Processing.notes(ofMeetingFile: markdown)
+        turns = TranscriptTurn.parse(markdown)
+        var seen: [String] = []
+        for turn in turns { if let s = turn.speaker, !seen.contains(s) { seen.append(s) } }
+        if let you = seen.firstIndex(of: "You") { seen.insert(seen.remove(at: you), at: 0) }
+        speakers = seen
+    }
+
+    /// You in moss; the other voices each get their own colour, in the order they first speak.
+    var tints: [String: Color] {
+        var tints: [String: Color] = [:], next = 0
+        for speaker in speakers {
+            if speaker == "You" { tints[speaker] = Theme.accent; continue }
+            if speaker == "Speaker" { tints[speaker] = Theme.ink2; continue }
+            tints[speaker] = Theme.voices[next % Theme.voices.count]
+            next += 1
+        }
+        return tints
+    }
+}
+
+// MARK: Notes
+
+/// The user's own notes, in a plain text editor. Saved a moment after typing stops, and when the Meeting closes.
+struct NotesPane: View {
+    let folder: MeetingFolder?
+    let editable: Bool
+    @State private var text: String
+    @State private var saved: String
+    @State private var pending: Task<Void, Never>?
+
+    init(folder: MeetingFolder?, notes: String, editable: Bool) {
+        self.folder = folder
+        self.editable = editable
+        _text = State(initialValue: notes)
+        _saved = State(initialValue: notes)
+    }
+
+    var body: some View {
+        TextEditor(text: $text)
+            .font(Theme.reading)
+            .foregroundStyle(Theme.ink)
+            .lineSpacing(5)
+            .scrollContentBackground(.hidden)
+            .scrollIndicators(.never)
+            .disabled(!editable)
+            .overlay(alignment: .topLeading) {
+                if text.isEmpty {
+                    Text(editable ? "Write notes…" : "No notes.")
+                        .font(Theme.reading).foregroundStyle(Theme.ink3)
+                        .padding(.leading, 5).allowsHitTesting(false)
+                }
+            }
+            .onChange(of: text) { _, _ in
+                pending?.cancel()
+                pending = Task {
+                    try? await Task.sleep(for: .milliseconds(700))
+                    if !Task.isCancelled { save() }
+                }
+            }
+            .onDisappear {
+                pending?.cancel()
+                save()
+            }
+            .accessibilityLabel("Notes")
+    }
+
+    private func save() {
+        guard editable, let folder, text != saved else { return }
+        do {
+            try Processing.saveNotes(folder, text)
+            saved = text
+        } catch {
+            Notifier.post("Couldn't save your notes", error.localizedDescription)
+        }
+    }
+}
+
+// MARK: Transcript
+
+/// The transcript as a conversation: each voice's name in its colour, the time on the right.
+struct TranscriptPane: View {
+    let turns: [TranscriptTurn]
+    let tints: [String: Color]
+    let query: String
+    let menu: MeetingFileView.SpeakerMenu?
+
+    private var shown: [TranscriptTurn] {
+        guard !query.isEmpty else { return turns }
+        return turns.filter { $0.text.localizedCaseInsensitiveContains(query) || ($0.speaker?.localizedCaseInsensitiveContains(query) ?? false) }
+    }
+
+    var body: some View {
+        let shown = shown
+        LazyVStack(alignment: .leading, spacing: 0) {
+            if shown.isEmpty {
+                Text(query.isEmpty ? "No transcript." : "Nothing matches “\(query)”.")
+                    .font(Theme.ui).foregroundStyle(Theme.ink3).padding(.top, Theme.s4)
+            }
+            ForEach(shown) { turn in
+                TurnRow(turn: turn, header: !query.isEmpty || !turn.continued, tint: tint(turn.speaker), query: query, menu: menu)
+            }
+        }
+        .textSelection(.enabled)
+    }
+
+    private func tint(_ speaker: String?) -> Color { speaker.flatMap { tints[$0] } ?? Theme.ink2 }
+}
+
+private struct TurnRow: View {
+    let turn: TranscriptTurn
+    let header: Bool
+    let tint: Color
+    let query: String
+    let menu: MeetingFileView.SpeakerMenu?
+    @State private var hover = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.s1) {
+            if header {
+                HStack(alignment: .center, spacing: Theme.s2) {
+                    if let speaker = turn.speaker { SpeakerLabel(speaker: speaker, time: turn.time, tint: tint, menu: menu) }
+                    Spacer(minLength: Theme.s2)
+                    time
+                }
+            }
+            HStack(alignment: .firstTextBaseline, spacing: Theme.s2) {
+                Text(highlighted).font(Theme.reading).foregroundStyle(Theme.ink).lineSpacing(4)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if !header { time.opacity(hover ? 1 : 0) }
+            }
+        }
+        .padding(.top, header ? Theme.s4 : Theme.s2)
+        .contentShape(Rectangle())
+        .onHover { hover = $0 }
+        .animation(Theme.fade, value: hover)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var time: some View {
+        Text(MeetingFileView.shortTime(turn.time)).font(Theme.mono).foregroundStyle(Theme.ink3).fixedSize()
+            .accessibilityLabel("At \(turn.time)")
+    }
+
+    private var highlighted: AttributedString {
+        var text = MeetingFileView.inline(turn.text)
+        guard !query.isEmpty else { return text }
+        var rest = text.startIndex..<text.endIndex
+        while let found = text[rest].range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) {
+            text[found].backgroundColor = Theme.attention.opacity(0.28)
+            rest = found.upperBound..<text.endIndex
+        }
+        return text
+    }
+}
+
+/// A speaker's name; when renaming is possible, a menu: rename everywhere, or only this run of lines.
+struct SpeakerLabel: View {
+    let speaker: String
+    let time: String
+    let tint: Color
+    let menu: MeetingFileView.SpeakerMenu?
+
+    var body: some View {
+        if let menu, speaker != "You" {
+            Menu {
+                Section("Everywhere \(speaker) speaks") {
+                    ForEach(menu.names.filter { $0 != speaker }, id: \.self) { name in
+                        Button(name) { menu.rename(speaker, name) }
+                    }
+                    Button("Other Name\u{2026}") { if let name = MeetingFileView.askName(for: speaker) { menu.rename(speaker, name) } }
+                }
+                Menu("Only These Lines") {
+                    ForEach(menu.names.filter { $0 != speaker }, id: \.self) { name in
+                        Button(name) { menu.relabel(time, speaker, name) }
+                    }
+                    Button("Other Name\u{2026}") {
+                        if let name = MeetingFileView.askName(for: speaker, onlyHere: true) { menu.relabel(time, speaker, name) }
+                    }
+                }
+            } label: {
+                HStack(spacing: 3) {
+                    name
+                    Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).opacity(0.5)
+                }
+                .foregroundStyle(tint)
+            }
+            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+            .help("Who is this? Rename every line of theirs, or only these lines if two people got the same label.")
+            .accessibilityLabel("\(speaker), rename")
+        } else {
+            name.foregroundStyle(tint)
+        }
+    }
+
+    private var name: some View { Text(speaker).font(Theme.uiStrong) }
+}
+
+// MARK: Speakers
+
+/// Plays a few seconds of a track: hearing a voice is the quickest way to know who it is.
+@MainActor final class ClipPlayer: ObservableObject {
+    @Published private(set) var playing: String?
+    private var player: AVAudioPlayer?
+    private var stopper: Task<Void, Never>?
+
+    func toggle(_ id: String, file: URL, at start: TimeInterval, for length: TimeInterval) {
+        if playing == id { return stop() }
+        stop()
+        guard let player = try? AVAudioPlayer(contentsOf: file) else { return }
+        player.currentTime = min(max(0, start), max(0, player.duration - 0.5))
+        guard player.play() else { return }
+        self.player = player
+        playing = id
+        stopper = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(length))
+            if !Task.isCancelled { self?.stop() }
+        }
+    }
+
+    func stop() {
+        stopper?.cancel()
+        player?.stop()
+        player = nil
+        playing = nil
+    }
+}
+
+/// Name each voice: its colour, a line it said, a clip to hear it, and a field to type who it is.
+struct SpeakersPanel: View {
+    let meeting: LoadedMeeting
+    let folder: MeetingFolder?
+    let menu: MeetingFileView.SpeakerMenu?
+    @StateObject private var player = ClipPlayer()
+
+    private var others: [String] { meeting.speakers.filter { $0 != "You" } }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.s3) {
+            HStack(spacing: Theme.s2) {
+                Text("Speakers").font(Theme.heading).foregroundStyle(Theme.ink)
+                Image(systemName: "info.circle").foregroundStyle(Theme.ink3)
+                    .help("Play a clip to hear who it is, then type their name. Every line of theirs is renamed, and the voice is remembered for your next Meetings.")
+                    .accessibilityLabel("About naming speakers")
+                Spacer()
+                Text("\(meeting.speakers.count) \(meeting.speakers.count == 1 ? "person" : "people")")
+                    .font(Theme.meta).foregroundStyle(Theme.ink3)
+            }
+            if others.isEmpty {
+                Text("Only you spoke in this Meeting.").font(Theme.ui).foregroundStyle(Theme.ink2)
+            }
+            ScrollView {
+                VStack(spacing: Theme.s2) {
+                    ForEach(others, id: \.self) { speaker in
+                        SpeakerCard(speaker: speaker, tint: meeting.tints[speaker] ?? Theme.them, lines: lines(of: speaker),
+                                    clip: clip(of: speaker), menu: menu, player: player)
+                    }
+                }
+            }
+            .scrollIndicators(.never)
+            .frame(maxHeight: 420)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(Theme.s4)
+        .frame(width: 360)
+        .onDisappear { player.stop() }
+    }
+
+    private func lines(of speaker: String) -> [TranscriptTurn] { meeting.turns.filter { $0.speaker == speaker } }
+
+    /// Their longest line, and where it plays from: the System track (or the one mixed track of an import).
+    private func clip(of speaker: String) -> SpeakerCard.Clip? {
+        guard let longest = lines(of: speaker).max(by: { $0.text.count < $1.text.count }) else { return nil }
+        let file = folder.flatMap { f in [Track.system, .mixed].lazy.compactMap { f.trackFiles($0).first { $0.pathExtension != "pcm" } }.first }
+        let next = meeting.turns.first { $0.id > longest.id && $0.speaker != speaker }?.seconds
+        let length = min(10, max(3, (next ?? longest.seconds + 8) - longest.seconds))
+        return SpeakerCard.Clip(line: longest.text, file: file, start: longest.seconds, length: length)
+    }
+}
+
+private struct SpeakerCard: View {
+    struct Clip { let line: String; let file: URL?; let start: TimeInterval; let length: TimeInterval }
+
+    let speaker: String
+    let tint: Color
+    let lines: [TranscriptTurn]
+    let clip: Clip?
+    let menu: MeetingFileView.SpeakerMenu?
+    @ObservedObject var player: ClipPlayer
+    @State private var draft = ""
+    @FocusState private var editing: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.s2) {
+            HStack(spacing: Theme.s2) {
+                Text(initials).font(Theme.eyebrow).foregroundStyle(Theme.onFill)
+                    .frame(width: 26, height: 26).background(Circle().fill(tint))
+                    .accessibilityHidden(true)
+                if menu != nil {
+                    TextField("Name", text: $draft)
+                        .textFieldStyle(.plain).font(Theme.uiStrong).foregroundStyle(Theme.ink)
+                        .focused($editing)
+                        .onSubmit(commit)
+                        .onExitCommand { draft = speaker; editing = false }
+                        .accessibilityLabel("Name of \(speaker)")
+                    if let menu, !menu.names.isEmpty {
+                        Menu {
+                            ForEach(menu.names.filter { $0 != speaker }, id: \.self) { name in
+                                Button(name) { menu.rename(speaker, name) }
+                            }
+                        } label: {
+                            Image(systemName: "person.crop.circle.badge.questionmark")
+                        }
+                        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                        .foregroundStyle(Theme.ink2)
+                        .help("Pick someone from this call or a voice you've named before")
+                        .accessibilityLabel("Choose a name for \(speaker)")
+                    }
+                } else {
+                    Text(speaker).font(Theme.uiStrong).foregroundStyle(Theme.ink)
+                    Spacer()
+                }
+                if let clip, let file = clip.file {
+                    let playing = player.playing == speaker
+                    Button {
+                        player.toggle(speaker, file: file, at: clip.start, for: clip.length)
+                    } label: {
+                        Image(systemName: playing ? "stop.fill" : "play.fill")
+                            .contentTransition(.symbolEffect(.replace))
+                            .foregroundStyle(tint)
+                            .frame(width: 28, height: 28)
+                            .background(Circle().fill(tint.opacity(playing ? 0.22 : 0.12)))
+                    }
+                    .buttonStyle(.plain)
+                    .help(playing ? "Stop" : "Hear \(speaker)")
+                    .accessibilityLabel(playing ? "Stop" : "Play a clip of \(speaker)")
+                }
+            }
+            if let clip {
+                Text("“\(clip.line)”").font(Theme.meta).italic().foregroundStyle(Theme.ink2).lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Text("\(lines.count) \(lines.count == 1 ? "line" : "lines") · first at \(MeetingFileView.shortTime(lines.first?.time ?? "00:00:00"))")
+                .font(Theme.caption).foregroundStyle(Theme.ink3)
+        }
+        .padding(Theme.s3)
+        .card(tint, radius: Theme.r2, fill: 0.12)
+        .onAppear { draft = speaker }
+        .onChange(of: speaker) { _, new in draft = new }
+        .onChange(of: editing) { _, on in if !on { commit() } }
+    }
+
+    private var initials: String {
+        if let n = speaker.wholeMatch(of: /Speaker (\d+)/)?.1 { return String(n) }
+        let words = speaker.split(separator: " ").filter { $0.first?.isLetter == true }
+        let letters = words.prefix(2).compactMap(\.first).map(String.init).joined()
+        return letters.isEmpty ? String(speaker.suffix(1)) : letters.uppercased()
+    }
+
+    private func commit() {
+        let name = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let menu, !name.isEmpty, name != speaker else { draft = speaker; return }
+        menu.rename(speaker, name)
+    }
+}
+
+// MARK: Floating controls
+
+/// Find in the transcript: a glass capsule with the field, the match count and a close button.
+struct SearchCapsule: View {
+    @Binding var query: String
+    let matches: Int
+    let close: () -> Void
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: Theme.s2) {
+            Image(systemName: "magnifyingglass").foregroundStyle(Theme.ink3)
+            TextField("Find in transcript", text: $query)
+                .textFieldStyle(.plain).font(Theme.ui).frame(width: 200)
+                .focused($focused)
+                .onExitCommand(perform: close)
+            if !query.isEmpty {
+                Text(matches == 1 ? "1 line" : "\(matches) lines").font(Theme.meta).monospacedDigit().foregroundStyle(Theme.ink3)
+                    .fixedSize()
+            }
+            Button(action: close) { Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.ink3) }
+                .buttonStyle(.plain).help("Close (Esc)").accessibilityLabel("Close search")
+        }
+        .padding(.horizontal, Theme.s3).frame(height: 34)
+        .glassTile(radius: 17)
+        .onAppear { focused = true }
+    }
+}
+
+/// While recording: the timer and Stop, floating at the foot of the window.
+struct RecordingPill: View {
+    let since: Date
+    let stop: (() -> Void)?
+    @State private var pulse = false
+
+    var body: some View {
+        HStack(spacing: Theme.s3) {
+            Circle().fill(Theme.recording).frame(width: 8, height: 8)
+                .opacity(pulse ? 0.35 : 1)
+                .animation(Theme.reduceMotion ? nil : .easeInOut(duration: 0.9).repeatForever(autoreverses: true), value: pulse)
+                .onAppear { pulse = true }
+                .accessibilityHidden(true)
+            Text(since, style: .timer).font(Theme.uiStrong.monospacedDigit()).foregroundStyle(Theme.ink)
+            if let stop {
+                Button("Stop", action: stop).buttonStyle(PillButtonStyle(tint: Theme.recording))
+                    .keyboardShortcut(".", modifiers: .command)
+            }
+        }
+        .padding(.leading, Theme.s4).padding(.trailing, stop == nil ? Theme.s4 : 4).frame(height: 40)
+        .glassTile(radius: 20)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Recording")
+    }
+}

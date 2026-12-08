@@ -19,6 +19,15 @@ enum Theme {
     static let recording = tone((4, 72, 42), (4, 85, 70), hc: ((4, 80, 34), (4, 90, 78)))
     static let attention = tone((30, 90, 30), (38, 90, 62), hc: ((30, 95, 24), (38, 95, 72)))
     static let interrupted = tone((285, 20, 40), (285, 30, 76), hc: ((285, 25, 30), (285, 35, 84)))
+    /// The other side's voices, in the order they first speak: blue, then violet, amber, teal, rose, olive.
+    static let voices = [
+        them,
+        tone((265, 40, 48), (265, 70, 80), hc: ((265, 50, 36), (265, 80, 88))),
+        tone((28, 75, 36), (32, 85, 68), hc: ((28, 85, 28), (32, 90, 78))),
+        tone((180, 60, 27), (178, 50, 62), hc: ((180, 70, 20), (178, 60, 74))),
+        tone((340, 55, 44), (340, 75, 78), hc: ((340, 65, 34), (340, 85, 86))),
+        tone((75, 45, 28), (75, 45, 62), hc: ((75, 55, 22), (75, 55, 74))),
+    ]
 
     private typealias HSL = (h: Double, s: Double, l: Double)
 
@@ -52,6 +61,8 @@ enum Theme {
     static let heading = Font.system(size: 17, weight: .semibold)
     static let display = Font.system(size: 22, weight: .semibold)
     static let title = Font.system(size: 28, weight: .semibold)
+    /// A Meeting's title: New York, like a page heading.
+    static let serifTitle = Font.system(size: 28, weight: .semibold, design: .serif)
     static let clock = Font.system(size: 28, weight: .medium).monospacedDigit()
     static let mono = Font.system(size: 11).monospacedDigit()
 

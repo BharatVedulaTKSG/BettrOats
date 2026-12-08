@@ -2,9 +2,9 @@ import AppKit
 import OatsCore
 import SwiftUI
 
-/// The rendered Meeting file: Notes as an editorial page, then the Transcript as timed You/Them turns.
-/// Frontmatter is dropped; the H1 is dropped when the header already shows it.
-struct MeetingFileView: View {
+/// Reading a Meeting file: its blocks (frontmatter dropped), the transcript's turns, and the shared bits of how a
+/// speaker is shown and renamed.
+enum MeetingFileView {
     enum Marker: Hashable { case bullet, number(String), task(Bool) }
     enum Block: Hashable {
         case heading(Int, String), item(Int, Marker, String, [String]), quote(String), code(String), paragraph(String), rule
@@ -17,125 +17,6 @@ struct MeetingFileView: View {
         var rename: (_ from: String, _ to: String) -> Void
         /// Relabels only the lines from `time` until someone else speaks.
         var relabel: (_ time: String, _ from: String, _ to: String) -> Void
-    }
-
-    let blocks: [Block]
-    var speakerMenu: SpeakerMenu?
-
-    init(markdown: String, title: String, speakerMenu: SpeakerMenu? = nil) {
-        blocks = Self.parse(markdown).filter { $0 != .heading(1, title) }
-        self.speakerMenu = speakerMenu
-    }
-
-
-    var body: some View {
-        LazyVStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(blocks.enumerated()), id: \.offset) { i, block in
-                view(block, first: i == 0)
-            }
-        }
-        .textSelection(.enabled)
-    }
-
-    @ViewBuilder private func view(_ block: Block, first: Bool) -> some View {
-        switch block {
-        case let .heading(level, text):
-            Text(Self.inline(text))
-                .font(level <= 2 ? Theme.heading : Theme.uiStrong).foregroundStyle(Theme.ink)
-                .padding(.top, first ? 0 : level <= 2 ? Theme.s6 : Theme.s5).padding(.bottom, Theme.s2)
-        case let .paragraph(text):
-            Text(Self.inline(text)).font(Theme.reading).foregroundStyle(Theme.ink).lineSpacing(5).padding(.vertical, Theme.s2)
-        case let .item(depth, marker, text, fields):
-            HStack(alignment: .firstTextBaseline, spacing: Theme.s3) {
-                switch marker {
-                case .bullet: Text("•").foregroundStyle(Theme.ink3).frame(width: 12)
-                case let .number(n): Text(n).monospacedDigit().foregroundStyle(Theme.ink2).frame(minWidth: 12, alignment: .trailing)
-                case let .task(done):
-                    Image(systemName: done ? "checkmark.square.fill" : "square").font(Theme.ui)
-                        .foregroundStyle(done ? Theme.accent : Theme.ink3).frame(width: 12)
-                        .accessibilityLabel(done ? "Done" : "To do")
-                }
-                VStack(alignment: .leading, spacing: Theme.s1 + 2) {
-                    Text(Self.inline(text)).foregroundStyle(Theme.ink).lineSpacing(5)
-                    if !fields.isEmpty {
-                        HStack(spacing: Theme.s1 + 2) {
-                            ForEach(fields, id: \.self) { field in
-                                Text(field).font(Theme.caption).foregroundStyle(Theme.ink2)
-                                    .padding(.horizontal, 6).padding(.vertical, 2).card(Theme.ink2, radius: Theme.r1, fill: 0.06)
-                            }
-                        }
-                    }
-                }
-            }
-            .font(Theme.reading)
-            .padding(.leading, CGFloat(depth) * Theme.s5).padding(.vertical, Theme.s1 + 1)
-        case let .quote(text):
-            Text(Self.inline(text)).font(Theme.reading).italic().foregroundStyle(Theme.ink2).lineSpacing(5)
-                .padding(.leading, Theme.s4).overlay(alignment: .leading) { Capsule().fill(Theme.accent.opacity(0.4)).frame(width: 3) }
-                .padding(.vertical, Theme.s2)
-        case let .code(text):
-            Text(text).font(.system(size: 12, design: .monospaced)).foregroundStyle(Theme.ink).lineSpacing(3)
-                .padding(Theme.s3).frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: Theme.r2, style: .continuous).fill(Theme.raised))
-                .padding(.vertical, Theme.s2)
-        case .rule:
-            Theme.line.frame(height: 1).padding(.vertical, Theme.s4)
-        case .transcript:
-            VStack(alignment: .leading, spacing: Theme.s3) {
-                if !first { Theme.line.frame(height: 1).padding(.bottom, Theme.s5) }
-                HStack(alignment: .firstTextBaseline) {
-                    Text("Transcript").font(Theme.heading).foregroundStyle(Theme.ink).accessibilityAddTraits(.isHeader)
-                    Spacer()
-                    ForEach([("You", Theme.accent), ("Them", Theme.them)], id: \.0) { name, color in
-                        Label { Text(name) } icon: { Circle().fill(color).frame(width: 6, height: 6) }
-                            .font(Theme.meta).foregroundStyle(Theme.ink2)
-                    }
-                }
-            }
-            .padding(.top, first ? 0 : Theme.s6).padding(.bottom, Theme.s1)
-        case let .turn(time, speaker, text, continued):
-            HStack(alignment: .firstTextBaseline, spacing: Theme.s4) {
-                Text(Self.shortTime(time)).font(Theme.mono).monospacedDigit().foregroundStyle(Theme.ink3)
-                    .frame(width: 52, alignment: .leading)
-                    .accessibilityLabel("At \(time)")
-                VStack(alignment: .leading, spacing: Theme.s1) {
-                    if let speaker, !continued {
-                        if let menu = speakerMenu, speaker != "You" {
-                            Menu {
-                                Section("Everywhere \(speaker) speaks") {
-                                    ForEach(menu.names.filter { $0 != speaker }, id: \.self) { name in
-                                        Button(name) { menu.rename(speaker, name) }
-                                    }
-                                    Button("Other Name\u{2026}") { if let name = Self.askName(for: speaker) { menu.rename(speaker, name) } }
-                                }
-                                Menu("Only These Lines") {
-                                    ForEach(menu.names.filter { $0 != speaker }, id: \.self) { name in
-                                        Button(name) { menu.relabel(time, speaker, name) }
-                                    }
-                                    Button("Other Name\u{2026}") {
-                                        if let name = Self.askName(for: speaker, onlyHere: true) { menu.relabel(time, speaker, name) }
-                                    }
-                                }
-                            } label: {
-                                HStack(spacing: 3) {
-                                    Text(speaker).font(Theme.eyebrow).textCase(.uppercase).tracking(0.6)
-                                    Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).opacity(0.6)
-                                }
-                                .foregroundStyle(Self.color(speaker))
-                            }
-                            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                            .help("Who is this? Rename every line of theirs, or only these lines if two people got the same label.")
-                            .accessibilityLabel("\(speaker), rename")
-                        } else {
-                            Text(speaker).font(Theme.eyebrow).textCase(.uppercase).tracking(0.6).foregroundStyle(Self.color(speaker))
-                        }
-                    }
-                    Text(Self.inline(text)).font(Theme.reading).foregroundStyle(Theme.ink).lineSpacing(5)
-                }
-            }
-            .padding(.top, continued ? Theme.s2 : Theme.s5)
-            .accessibilityElement(children: .contain)
-        }
     }
 
     /// You in moss; everyone on the other side (Them, a name, Speaker N) in blue.

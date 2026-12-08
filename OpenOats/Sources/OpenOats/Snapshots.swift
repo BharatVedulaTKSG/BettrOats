@@ -1,4 +1,5 @@
 import AppKit
+import OatsCore
 import ScreenCaptureKit
 import SwiftUI
 
@@ -19,6 +20,34 @@ enum Snapshots {
 
     private static func run(into folder: URL) async {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        // `BETTROATS_SNAPSHOTS_ONLY=meetings`: just the Meetings window, drawn offscreen (no permission needed), wide
+        // and narrow. For checking a layout change; the README pictures still come from the screen.
+        if ProcessInfo.processInfo.environment["BETTROATS_SNAPSHOTS_ONLY"] == "meetings" {
+            AppActions.openMainWindow()
+            await pause(2)
+            guard let window = NSApp.windows.first(where: { $0.isVisible && $0.identifier?.rawValue.hasPrefix(AppActions.mainWindowID) == true })
+            else { return }
+            for (name, size) in [("wide", CGSize(width: 1280, height: 780)), ("narrow", CGSize(width: 860, height: 720))] {
+                window.setContentSize(size)
+                await pause(1.2)
+                draw(window, to: folder.appendingPathComponent("meetings-\(name).png"))
+            }
+            // The Speakers panel of the first Meeting, in a window of its own.
+            if let root = ProcessInfo.processInfo.environment["OATS_MEETINGS_DIR"],
+               let meeting = MeetingStore(root: URL(fileURLWithPath: root)).list().first,
+               let path = try? meeting.readStatus().meetingFile, let text = try? String(contentsOfFile: path, encoding: .utf8) {
+                let panel = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 360, height: 480), styleMask: [.titled], backing: .buffered, defer: false)
+                panel.isReleasedWhenClosed = false
+                panel.contentView = NSHostingView(rootView: SpeakersPanel(meeting: LoadedMeeting(markdown: text), folder: meeting, menu: nil)
+                    .background(Theme.canvas))
+                panel.setContentSize(panel.contentView!.fittingSize)
+                panel.orderFront(nil)
+                await pause(1)
+                draw(panel, to: folder.appendingPathComponent("speakers.png"))
+                panel.close()
+            }
+            return
+        }
         guard CGPreflightScreenCaptureAccess() else {
             FileHandle.standardError.write(Data("Snapshots need the Screen Recording permission.\n".utf8))
             return
@@ -119,6 +148,13 @@ enum Snapshots {
         config.ignoreShadowsSingleWindow = true
         await save(try? await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: scWindow),
                                                                configuration: config), to: url)
+    }
+
+    /// A window as it draws itself, without the screen: materials come out flat, layout and type are exact.
+    private static func draw(_ window: NSWindow, to url: URL) {
+        guard let view = window.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        try? rep.representation(using: .png, properties: [:])?.write(to: url)
     }
 
     private static func save(_ image: CGImage?, to url: URL) async {
