@@ -15,6 +15,7 @@ usage: oats transcribe <audio> [<system-audio>] [--language <code>] [--model <on
        oats teams [--all]
        oats echo <meeting-id> [--write]
        oats speakers <meeting-id>
+       oats vocab <meeting-id>        (dry run: the lines the Vocabulary would spell differently)
        oats bench <meeting-id> [--seconds n] [--engine tdt|eou160|eou320|nemotron560|nemotron1120|all]
        oats mcp                       (Model Context Protocol server for Claude, over stdio)
 """
@@ -133,6 +134,7 @@ do {
                                engines: engine == "all" ? ["tdt-old", "tdt", "eou320", "nemotron560"] : engine.split(separator: ",").map(String.init))
     case ("calls", 1): callsCommand()
     case ("teams", 1...2): try teamsCommand(all: args.contains("--all"))
+    case ("vocab", 2): try vocabCommand(args[1])
     case ("echo", 2...3): try echoCommand(args[1], write: args.contains("--write"))
     case ("speakers", 2...7):
         let value = { (flag: String) in args.firstIndex(of: flag).flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } }

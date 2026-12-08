@@ -9,11 +9,13 @@ public final class VocabularyBooster: @unchecked Sendable {
     private let spotter: CtcKeywordSpotter
     private let rescorer: VocabularyRescorer
     private let context: CustomVocabularyContext
+    private let vocabulary: Vocabulary
 
-    private init(spotter: CtcKeywordSpotter, rescorer: VocabularyRescorer, context: CustomVocabularyContext) {
+    private init(spotter: CtcKeywordSpotter, rescorer: VocabularyRescorer, context: CustomVocabularyContext, vocabulary: Vocabulary) {
         self.spotter = spotter
         self.rescorer = rescorer
         self.context = context
+        self.vocabulary = vocabulary
     }
 
     /// nil for an empty Vocabulary.
@@ -25,7 +27,9 @@ public final class VocabularyBooster: @unchecked Sendable {
         let terms = vocabulary.terms.compactMap { term -> CustomVocabularyTerm? in
             let ids = tokenizer.encode(term.text)
             guard !ids.isEmpty else { return nil }
-            return CustomVocabularyTerm(text: term.text, weight: 10, aliases: term.aliases.isEmpty ? nil : term.aliases,
+            // "MyAcme" is also heard as two words: give the rescorer that form too.
+            let aliases = term.aliases + (Self.splitForm(term.text).map { [$0] } ?? [])
+            return CustomVocabularyTerm(text: term.text, weight: 10, aliases: aliases.isEmpty ? nil : aliases,
                                         tokenIds: nil, ctcTokenIds: ids)
         }
         guard !terms.isEmpty else { return nil }
@@ -33,7 +37,7 @@ public final class VocabularyBooster: @unchecked Sendable {
         let spotter = CtcKeywordSpotter(models: models, blankId: models.vocabulary.count)
         let rescorer = try await VocabularyRescorer.create(spotter: spotter, vocabulary: context, config: .default,
                                                            ctcModelDirectory: directory)
-        return VocabularyBooster(spotter: spotter, rescorer: rescorer, context: context)
+        return VocabularyBooster(spotter: spotter, rescorer: rescorer, context: context, vocabulary: vocabulary)
     }
 
     /// The words to swap in `text` (Parakeet's transcript of `samples`, `tokens` timed from their start).
@@ -41,7 +45,7 @@ public final class VocabularyBooster: @unchecked Sendable {
     /// propose would replace an ordinary word, which the guard below refuses anyway. `always` skips that shortcut
     /// (`oats bench` uses it to measure the old cost).
     public func replacements(_ text: String, tokens: [TokenTiming], samples: [Float], always: Bool = false) async -> [(from: String, to: String)] {
-        guard !tokens.isEmpty, !text.isEmpty, always || Self.couldChange(text),
+        guard !tokens.isEmpty, !text.isEmpty, always || Self.couldChange(text, vocabulary: vocabulary),
               let spot = try? await spotter.spotKeywordsWithLogProbs(audioSamples: samples, customVocabulary: context),
               !spot.logProbs.isEmpty else { return [] }
         let config = ContextBiasingConstants.rescorerConfig(forVocabSize: context.terms.count)
@@ -52,19 +56,53 @@ public final class VocabularyBooster: @unchecked Sendable {
         let edges = CharacterSet.alphanumerics.inverted
         return output.replacements.compactMap { r in
             let from = r.originalWord.trimmingCharacters(in: edges), to = (r.replacementWord ?? "").trimmingCharacters(in: edges)
-            // Never turn ordinary words into a term ("background noise" is not "NIS"); only what Parakeet got wrong.
-            guard r.shouldReplace, !from.isEmpty, !to.isEmpty, from != to, !Self.isOrdinary(from) else { return nil }
+            // Never turn ordinary words into a term ("background noise" is not "NIS"); only what Parakeet got wrong,
+            // or a compound term it split into words that sound like it ("my guy and" for "MyAcme"-style names).
+            guard r.shouldReplace, !from.isEmpty, !to.isEmpty, from != to,
+                  !Self.isOrdinary(from) || Self.splitsCompound(from, into: to, vocabulary: vocabulary) else { return nil }
             return (from, to)
         }
     }
 
-    /// Whether `text` has a word the booster may replace: anything but ordinary words.
-    static func couldChange(_ text: String) -> Bool {
+    /// Whether `text` has words the booster may replace: anything but ordinary words, or ordinary words in a row
+    /// that sound close to a compound term of `vocabulary` ("my cool era" near "MyAcme"-style "mykelora").
+    static func couldChange(_ text: String, vocabulary: Vocabulary = Vocabulary([])) -> Bool {
         let edges = CharacterSet.alphanumerics.inverted
-        return text.split(whereSeparator: \.isWhitespace).contains { word in
-            let w = word.trimmingCharacters(in: edges)
-            return !w.isEmpty && !isOrdinary(w)
+        let words = text.split(whereSeparator: \.isWhitespace).map { $0.trimmingCharacters(in: edges) }.filter { !$0.isEmpty }
+        if words.contains(where: { !isOrdinary($0) }) { return true }
+        let compounds = vocabulary.targets.filter(\.compound)
+        guard !compounds.isEmpty else { return false }
+        for start in words.indices {
+            for length in 2...3 where start + length <= words.count {
+                let heard = words[start..<(start + length)].joined(separator: " ")
+                if compounds.contains(where: { soundsClose(heard, $0) }) { return true }
+            }
         }
+        return false
+    }
+
+    /// `from` is several words standing for the compound term `to`, close to it in sound.
+    static func splitsCompound(_ from: String, into to: String, vocabulary: Vocabulary) -> Bool {
+        guard from.contains(where: \.isWhitespace) else { return false }
+        return vocabulary.targets.contains { $0.compound && $0.term == to && soundsClose(from, $0) }
+    }
+
+    /// Within two sounds of the term, for a term that sounds at least six long ("mykelora" sounds "makalara").
+    static func soundsClose(_ heard: String, _ target: Vocabulary.Target) -> Bool {
+        target.sound.count >= 6 && Vocabulary.distance(Vocabulary.sound(Vocabulary.key(heard)), target.sound) <= 2
+    }
+
+    /// "MyAcme" → "My Acme": a camel-case term as the words it's made of; nil for a term that isn't one.
+    static func splitForm(_ term: String) -> String? {
+        guard !term.contains(where: \.isWhitespace) else { return nil }
+        var out = ""
+        var previous: Character?
+        for c in term {
+            if let p = previous, p.isLowercase, c.isUppercase { out.append(" ") }
+            out.append(c)
+            previous = c
+        }
+        return out == term ? nil : out
     }
 
     /// A dictionary word (or several), a contraction of one ("don't", "we're"), or a number: never swapped for a term.
