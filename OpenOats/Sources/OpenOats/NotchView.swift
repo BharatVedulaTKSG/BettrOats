@@ -3,8 +3,8 @@ import OatsCore
 import SwiftUI
 
 /// The live transcript as an island that grows out of the notch while people speak and tucks back into it when
-/// they stop: the newest line, with the one before it softened above. Black (one with the notch) or black melting
-/// into frosted glass. Scroll over it to read back, like the subtitles.
+/// they stop: the same roll-up caption as the subtitles (`CaptionStack`), two rows, the older one dissolving up into
+/// the notch. Scroll over it to read back, like the subtitles.
 struct NotchView: View {
     @ObservedObject var session: LiveSession
     @ObservedObject var settings: SettingsModel
@@ -13,90 +13,76 @@ struct NotchView: View {
     /// The hardware notch (zero on a Mac without one).
     var notch: CGSize
     @ObservedObject private var scroll = SubtitleScroll.shared
+    @ObservedObject private var quiet = SubtitleQuiet.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var style: SubtitleStyle { settings.settings.subtitleStyle }
-    private var fontSize: CGFloat { CGFloat(min(style.fontSize, 17)) }
     static let ear: CGFloat = 10
+    static let rows = 2
+    static let ghost: CGFloat = 0.6
 
     /// The open island's width: wide enough for a sentence, never narrower than the notch plus its shoulders.
     static func openWidth(notch: CGSize) -> CGFloat { max(notch.width + 320, 640) }
-    /// Room for two lines under the notch.
-    static func openHeight(notch: CGSize, fontSize: CGFloat) -> CGFloat { max(notch.height, 30) + fontSize * 3.4 + 22 }
+    /// The notch's height, then the caption's rows; the faded row above them reaches up beside the notch.
+    static func openHeight(notch: CGSize, look: CaptionLook) -> CGFloat {
+        max(notch.height, 30) + look.column(rows: rows, ghost: ghost) - look.pitch * ghost + 10
+    }
 
     var body: some View {
-        let all = sample.map { $0.enumerated().map { (line: $0.element, id: "s\($0.offset)") } } ?? session.lines
+        let all = sample.map(SubtitleView.identify) ?? session.lines
         let back = sample == nil ? scroll.back : 0
-        let end = max(0, all.count - back)
-        let shown = Array(all[..<end].suffix(2))
-        TimelineView(.periodic(from: .now, by: 1)) { context in
-            let fresh = sample != nil || back > 0 || scroll.hovering
-                || context.date.timeIntervalSince(session.lastLineAt) < style.hideAfter
-            let open = fresh && !shown.isEmpty
-            let width = open ? Self.openWidth(notch: notch) : notch.width
-            let height = open ? Self.openHeight(notch: notch, fontSize: fontSize) : notch.height
-            ZStack(alignment: .bottom) {
-                background(open: open)
-                VStack(spacing: fontSize * 0.35) {
-                    ForEach(Array(shown.enumerated()), id: \.element.id) { index, item in
-                        let age = shown.count - 1 - index
-                        let look = back > 0 ? (blur: 0.0, opacity: 0.85, scale: 1.0) : style.look(age: age)
-                        line(item.line)
-                            .scaleEffect(look.scale, anchor: .bottom)
-                            .blur(radius: look.blur)
-                            .opacity(look.opacity)
-                            .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: fontSize * 0.6)), removal: .opacity))
-                    }
-                }
+        let lines = back > 0
+            ? Array(all[..<max(0, all.count - back)].suffix(SubtitleView.window))
+            : Array(all.filter { sample != nil || !quiet.stale.contains($0.id) }.suffix(SubtitleView.window))
+        let open = !lines.isEmpty && (sample != nil || back > 0 || scroll.hovering || !quiet.idle)
+        let look = CaptionLook.notch(style)
+        let width = open ? Self.openWidth(notch: notch) : notch.width
+        let height = open ? Self.openHeight(notch: notch, look: look) : notch.height
+        ZStack(alignment: .bottom) {
+            Color.black
+            CaptionStack(lines: lines, look: look, rows: Self.rows, ghost: Self.ghost)
                 .padding(.horizontal, Self.ear + 22)
-                .padding(.bottom, 14)
+                .padding(.bottom, 10)
                 .opacity(open ? 1 : 0)
                 .blur(radius: open || reduceMotion ? 0 : 6)
                 // Text arrives once the island has mostly opened, and leaves first when it closes.
                 .animation(open ? .easeOut(duration: 0.25).delay(0.12) : .easeOut(duration: 0.12), value: open)
-                .animation(reduceMotion ? .easeOut(duration: 0.2) : .spring(duration: 0.45, bounce: 0), value: shown.map(\.id))
-                if back > 0 {
-                    Text("\(back) back").font(.system(size: 11, weight: .semibold)).foregroundStyle(.white.opacity(0.7))
-                        .padding(.horizontal, 8).padding(.vertical, 3)
-                        .background(.white.opacity(0.12), in: Capsule())
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-                        .padding(.top, max(notch.height, 26) + 4).padding(.trailing, Self.ear + 14)
-                }
+            if back > 0 {
+                Text("\(back) back").font(.system(size: 11, weight: .semibold)).foregroundStyle(.white.opacity(0.7))
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .background(.white.opacity(0.12), in: Capsule())
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                    .padding(.top, 6).padding(.trailing, Self.ear + 14)
             }
-            .frame(width: width, height: height)
-            .clipShape(NotchShape(ear: open ? Self.ear : 0, radius: open ? 22 : notch.height > 0 ? 8 : 0))
-            .opacity(open || notch.width > 0 ? 1 : 0)
-            // The island grows like a drop leaving the notch: a soft spring, a little give only on opening.
-            .animation(reduceMotion ? .easeOut(duration: 0.2) : open ? .spring(duration: 0.5, bounce: 0.18) : .spring(duration: 0.4, bounce: 0),
-                       value: open)
-            .background(GeometryReader { geo in
-                Color.clear.onAppear { if sample == nil { scroll.box = flipBox(geo.frame(in: .global), geo) } }
-                    .onChange(of: geo.frame(in: .global)) { _, frame in if sample == nil { scroll.box = flipBox(frame, geo) } }
-            })
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
+        .frame(width: width, height: height)
+        .clipShape(NotchShape(ear: open ? Self.ear : 0, radius: open ? 22 : notch.height > 0 ? 8 : 0))
+        .opacity(open || notch.width > 0 ? 1 : 0)
+        // The island grows like a drop leaving the notch: a soft spring, a little give only on opening.
+        .animation(reduceMotion ? .easeOut(duration: 0.2) : open ? .spring(duration: 0.5, bounce: 0.18) : .spring(duration: 0.4, bounce: 0),
+                   value: open)
+        .background(GeometryReader { geo in
+            Color.clear.onAppear { report(geo.frame(in: .global), geo) }
+                .onChange(of: geo.frame(in: .global)) { _, frame in report(frame, geo) }
+        })
+        .onChange(of: open, initial: true) { _, open in
+            guard sample == nil else { return }
+            scroll.visible = open
+            SubtitleOverlay.shared.trackPointer()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(shown.last.map { "\($0.line.speaker): \($0.line.text)" } ?? "")
-    }
-
-    /// Solid black, one with the notch. (A glass variant waits for a macOS 26 deployment target.)
-    private func background(open: Bool) -> some View { Color.black }
-
-    private func line(_ line: LiveLine) -> some View {
-        let speaker = style.showSpeaker
-            ? Text("\(line.speaker)  ").foregroundColor(line.track == .mic ? SubtitleColors.you : SubtitleColors.them) : Text("")
-        return (speaker + Text(line.text).foregroundColor(Color(hex: style.textColor)))
-            .font(.system(size: fontSize, weight: .medium))
-            .multilineTextAlignment(.center)
-            .lineLimit(1)
-            .truncationMode(.head)
-            .frame(maxWidth: .infinity)
+        .accessibilityLabel(lines.last.map { "\($0.line.speaker): \($0.line.text)" } ?? "")
     }
 
     /// The scroll box in window coordinates (origin bottom left), for the overlay's pointer check.
-    private func flipBox(_ frame: CGRect, _ geo: GeometryProxy) -> CGRect {
-        guard let height = NSApp.windows.first(where: { $0.contentView is any ScrollHosting })?.contentView?.bounds.height else { return frame }
-        return CGRect(x: frame.minX, y: height - frame.maxY, width: frame.width, height: frame.height)
+    private func report(_ frame: CGRect, _ geo: GeometryProxy) {
+        guard sample == nil else { return }
+        guard let height = NSApp.windows.first(where: { $0.contentView is any ScrollHosting })?.contentView?.bounds.height else { return }
+        let box = CGRect(x: frame.minX, y: height - frame.maxY, width: frame.width, height: frame.height)
+        guard box != scroll.box else { return }
+        scroll.box = box
+        SubtitleOverlay.shared.trackPointer()
     }
 }
 
