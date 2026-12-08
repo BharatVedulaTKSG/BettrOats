@@ -22,13 +22,20 @@ final class LiveSession: ObservableObject {
 
     private var child: Process?
     private var buffer = Data()
+    /// Each line's id, kept from its first partial to its final so the views never see it leave and come back.
+    private var finalIDs: [String] = []
+    private var partialIDs: [Track: String] = [:]
+    private var nextID = 0
 
     /// Starts the child for a Meeting that just started recording. Lines already in its `live.jsonl` (none for a new
     /// Meeting) are shown first.
     func start(_ folder: MeetingFolder, startedAt: Date, child process: Process) {
         stop()
         finals = folder.readLiveLines()
+        finalIDs = finals.indices.map { "f\($0)" }
+        nextID = finals.count
         partials = [:]
+        partialIDs = [:]
         problem = nil
         paused = false
         meetingID = folder.id
@@ -76,10 +83,16 @@ final class LiveSession: ObservableObject {
     func pause() {
         stop()
         partials = [:]
+        partialIDs = [:]
         paused = true
     }
 
     static let shared = LiveSession()
+
+    private func newID() -> String {
+        nextID += 1
+        return "l\(nextID)"
+    }
 
     private func receive(_ data: Data) {
         buffer.append(data)
@@ -95,9 +108,21 @@ final class LiveSession: ObservableObject {
         switch line.kind {
         case .partial:
             // An empty partial withdraws the one shown (Mic-track speech that turned out to be an echo of Them).
-            partials[line.track] = line.text.isEmpty ? nil : line
+            if line.text.isEmpty {
+                partials[line.track] = nil
+                partialIDs[line.track] = nil
+            } else {
+                if partials[line.track] == nil { partialIDs[line.track] = newID() }
+                partials[line.track] = line
+            }
         case .final:
-            if let partial = partials[line.track], partial.start <= line.end { partials[line.track] = nil }
+            // The final takes over its partial's id: on screen the line just settles.
+            var id: String?
+            if let partial = partials[line.track], partial.start <= line.end {
+                partials[line.track] = nil
+                id = partialIDs.removeValue(forKey: line.track)
+            }
+            finalIDs.append(id ?? newID())
             finals.append(line)
         }
     }
@@ -108,13 +133,14 @@ final class LiveSession: ObservableObject {
         child = nil
         running = false
         partials = [:]
+        partialIDs = [:]
         if let problem { self.problem = problem }
     }
 
     /// Finals and partials in time order; a partial is the last thing its track said.
     var lines: [(line: LiveLine, id: String)] {
-        let all = finals.enumerated().map { ($0.element, "f\($0.offset)") }
-            + partials.values.map { ($0, "p\($0.track.rawValue)") }
+        let all = zip(finals, finalIDs).map { ($0, $1) }
+            + partials.map { ($0.value, partialIDs[$0.key] ?? "p\($0.key.rawValue)") }
         return all.sorted { $0.0.start < $1.0.start }.map { (line: $0.0, id: $0.1) }
     }
 }

@@ -20,6 +20,12 @@ enum Snapshots {
 
     private static func run(into folder: URL) async {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        // `BETTROATS_SNAPSHOTS_ONLY=subtitles`: the live subtitles and the notch island over a stand-in desktop,
+        // drawn offscreen while a scripted call plays, including frames caught mid-motion.
+        if ProcessInfo.processInfo.environment["BETTROATS_SNAPSHOTS_ONLY"] == "subtitles" {
+            await SubtitleSnapshots.run(into: folder)
+            return
+        }
         // `BETTROATS_SNAPSHOTS_ONLY=meetings`: just the Meetings window, drawn offscreen (no permission needed), wide
         // and narrow. For checking a layout change; the README pictures still come from the screen.
         if ProcessInfo.processInfo.environment["BETTROATS_SNAPSHOTS_ONLY"] == "meetings" {
@@ -159,7 +165,7 @@ enum Snapshots {
     }
 
     /// A window as it draws itself, without the screen: materials come out flat, layout and type are exact.
-    private static func draw(_ window: NSWindow, to url: URL) {
+    static func draw(_ window: NSWindow, to url: URL) {
         guard let view = window.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
         view.cacheDisplay(in: view.bounds, to: rep)
         try? rep.representation(using: .png, properties: [:])?.write(to: url)

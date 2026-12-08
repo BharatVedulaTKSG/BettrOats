@@ -22,11 +22,14 @@ public struct SubtitleStyle: Codable, Sendable, Equatable {
     public var weight: Weight = .regular
     public var textColor = "#FFFFFF"
     public var backgroundColor = "#000000"
-    /// 0 = no background, just text with a shadow.
-    public var backgroundOpacity = 0.0
+    /// 0 = no background, just text with a shadow. A soft backing by default: white text over a white slide is
+    /// hard work to read.
+    public var backgroundOpacity = 0.5
     public var position: Position = .bottom
-    /// Lines on screen: the newest and the ones before it, which fade and blur as they move up.
-    public var lines = 3
+    /// Rows of text on screen (1–4); the row before them dissolves into the top edge as the caption rolls up.
+    public var lines = 2
+    /// No longer used: older rows fade at the top edge instead of blurring line by line. Kept so saved settings
+    /// round-trip.
     public var blurOlderLines = true
     /// "You" / "Them" before each line.
     public var showSpeaker = true
@@ -55,15 +58,6 @@ public struct SubtitleStyle: Codable, Sendable, Equatable {
         width = try c.decodeIfPresent(Double.self, forKey: .width) ?? d.width
         hideAfter = try c.decodeIfPresent(Double.self, forKey: .hideAfter) ?? d.hideAfter
         notchBackground = try c.decodeIfPresent(NotchBackground.self, forKey: .notchBackground) ?? d.notchBackground
-    }
-
-    /// Blur radius (in points at the subtitle size), opacity and scale of a line `age` lines older than the newest:
-    /// like Apple Music lyrics, the line just said stays readable, and each older one softens faster than the last.
-    public func look(age: Int) -> (blur: Double, opacity: Double, scale: Double) {
-        guard age > 0 else { return (0, 1, 1) }
-        let a = Double(age)
-        let blur = blurOlderLines ? fontSize / 26 * (0.9 * a + 0.55 * a * a) : 0
-        return (blur, max(0.12, 0.72 * pow(0.6, a - 1)), max(0.9, 1 - 0.025 * a))
     }
 
     /// `#RRGGBB` → components 0…1; nil when it doesn't parse.

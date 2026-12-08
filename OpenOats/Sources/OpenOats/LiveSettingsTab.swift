@@ -33,7 +33,6 @@ struct LiveTab: View {
                 Section {
                     ColorPicker("Text colour", selection: color(\.textColor), supportsOpacity: false)
                     Toggle("Speaker names", isOn: style.showSpeaker)
-                    Toggle("Blur the older line", isOn: style.blurOlderLines)
                     LabeledContent("Hide after") {
                         Slider(value: style.hideAfter, in: 3...30, step: 1)
                         Text("\(Int(style.wrappedValue.hideAfter)) s").monospacedDigit().frame(width: 44, alignment: .trailing)
@@ -74,8 +73,8 @@ struct LiveTab: View {
                         Text("Top").tag(SubtitleStyle.Position.top)
                     }
                     .pickerStyle(.segmented)
-                    Stepper("Lines: \(style.wrappedValue.lines)", value: style.lines, in: 1...6)
-                    Toggle("Blur older lines", isOn: style.blurOlderLines)
+                    Stepper("Lines: \(SubtitleView.rows(style.wrappedValue))", value: style.lines, in: 1...4)
+                        .help("Rows of text on screen. The row before them fades away above.")
                     LabeledContent("Width") {
                         Slider(value: style.width, in: 0.3...0.95)
                         Text("\(Int(style.wrappedValue.width * 100))%").monospacedDigit().frame(width: 44, alignment: .trailing)
@@ -109,9 +108,14 @@ struct SubtitlePreview: View {
     ]
 
     var body: some View {
+        // Laid out at a screen's size, then scaled down, so the measure and wrapping are the real ones.
+        let look = CaptionLook(model.settings.subtitleStyle)
+        let width = SubtitleView.width(look), height = SubtitleView.height(look, rows: SubtitleView.rows(model.settings.subtitleStyle)) + 24
+        let scale = min(0.6, 470 / width)
         SubtitleView(session: .shared, settings: model, sample: Self.sample)
-            .scaleEffect(0.55)
-            .frame(height: 190)
+            .frame(width: width, height: height)
+            .scaleEffect(scale, anchor: .bottom)
+            .frame(width: width * scale, height: max(120, height * scale + 16), alignment: .bottom)
             .frame(maxWidth: .infinity)
             .background(LinearGradient(colors: [Color(red: 0.16, green: 0.2, blue: 0.32), Color(red: 0.42, green: 0.36, blue: 0.5)],
                                        startPoint: .topLeading, endPoint: .bottomTrailing))
@@ -130,7 +134,8 @@ private struct NotchPreview: View {
                            startPoint: .topLeading, endPoint: .bottomTrailing)
             // The island lays out at full size; scaled down here, the outer frame keeps it from widening Settings.
             let notch = CGSize(width: 190, height: 32)
-            let width = NotchView.openWidth(notch: notch), height = NotchView.openHeight(notch: notch, fontSize: 17)
+            let width = NotchView.openWidth(notch: notch)
+            let height = NotchView.openHeight(notch: notch, look: .notch(model.settings.subtitleStyle))
             NotchView(session: .shared, settings: model, sample: SubtitlePreview.sample, notch: notch)
                 .frame(width: width, height: height)
                 .scaleEffect(0.66, anchor: .top)
