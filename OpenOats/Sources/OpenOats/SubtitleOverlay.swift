@@ -71,11 +71,12 @@ final class SubtitleOverlay {
         let scroll = SubtitleScroll.shared
         let box = panel.convertToScreen(scroll.box)
         let mouse = NSEvent.mouseLocation
-        let over = (scroll.visible || scroll.back > 0) && !scroll.box.isEmpty && box.insetBy(dx: -6, dy: -6).contains(mouse)
+        let over = (scroll.visible || scroll.reading) && !scroll.box.isEmpty && box.insetBy(dx: -6, dy: -6).contains(mouse)
         if panel.ignoresMouseEvents == over { panel.ignoresMouseEvents = !over }
         if scroll.hovering != over { scroll.hovering = over }
-        // Where the pointer is in the subtitle box (SwiftUI's top-left origin), for the hole that fades the text under it.
-        let local = over ? CGPoint(x: mouse.x - box.minX, y: box.maxY - mouse.y) : nil
+        // Where the pointer is in the subtitle view (SwiftUI's top-left origin), for the hole that fades the text under it.
+        let canvas = panel.convertToScreen(scroll.canvas)
+        let local = over ? CGPoint(x: mouse.x - canvas.minX, y: canvas.maxY - mouse.y) : nil
         if SubtitlePointer.shared.location != local { SubtitlePointer.shared.location = local }
     }
 
@@ -114,15 +115,20 @@ final class SubtitleOverlay {
     }
 }
 
-/// Reading back through the subtitles: how many lines back from live, and where the subtitle box is (panel
+/// Reading back through the subtitles: which line the reader stopped at, and where the subtitle box is (panel
 /// coordinates), so the overlay knows when the pointer is over it.
 @MainActor
 final class SubtitleScroll: ObservableObject {
     static let shared = SubtitleScroll()
-    /// Lines back from the newest; 0 = live.
-    @Published var back = 0
+    /// While reading back, the newest line shown, by id: lines that arrive meanwhile don't move the text. nil = live.
+    @Published private(set) var anchor: String?
+    /// Where that line was, in case it goes (a withdrawn partial).
+    private var anchorIndex = 0
     @Published var hovering = false
+    var reading: Bool { anchor != nil }
     var box: CGRect = .zero
+    /// The subtitle view as a whole (panel coordinates): the hover hole's space.
+    var canvas: CGRect = .zero
     /// Whether the subtitles are showing; hidden ones (no new line for a while) let the pointer through.
     var visible = true
     private var pending: CGFloat = 0
@@ -132,7 +138,7 @@ final class SubtitleScroll: ObservableObject {
     /// Wheel or trackpad movement: up reads earlier lines, down comes back towards live. One gesture moves one line:
     /// a wheel notch is one step however fast it spins (macOS accelerates its deltas), a trackpad swipe steps once it
     /// has travelled far enough, and the momentum that keeps a swipe going after the fingers lift is ignored.
-    func scroll(_ delta: CGFloat, precise: Bool, momentum: Bool, lines: Int) {
+    func scroll(_ delta: CGFloat, precise: Bool, momentum: Bool, ids: [String]) {
         guard !momentum, delta != 0 else { return }
         scheduleReturn()
         let step: Int
@@ -148,23 +154,34 @@ final class SubtitleScroll: ObservableObject {
             step = delta > 0 ? 1 : -1
         }
         lastStep = Date()
-        back = min(max(0, lines - 1), max(0, back + step))
+        guard ids.count > 1 else { return }
+        let next = end(in: ids) - step
+        if next >= ids.count { return live() }
+        anchorIndex = max(1, next) - 1
+        anchor = ids[anchorIndex]
+    }
+
+    /// How many of `ids` to show: all of them live, up to and including the anchor while reading back.
+    func end(in ids: [String]) -> Int {
+        guard let anchor else { return ids.count }
+        if let index = ids.firstIndex(of: anchor) { return index + 1 }
+        return min(anchorIndex + 1, ids.count)
     }
 
     func live() {
-        back = 0
+        anchor = nil
         pending = 0
         returnTimer?.invalidate()
         returnTimer = nil
     }
 
-    /// Reading back returns to live 20 s after the last scroll, once the pointer has left the subtitles.
+    /// Reading back returns to live a minute after the last scroll, and only once the pointer has left the subtitles.
     private func scheduleReturn() {
         returnTimer?.invalidate()
-        returnTimer = Timer.scheduledTimer(withTimeInterval: 20, repeats: false) { _ in
+        returnTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: false) { _ in
             MainActor.assumeIsolated {
                 let scroll = SubtitleScroll.shared
-                guard scroll.back > 0 else { return }
+                guard scroll.reading else { return }
                 if scroll.hovering { scroll.scheduleReturn() } else { scroll.live() }
             }
         }
@@ -252,7 +269,7 @@ final class ScrollableHostingView<Content: View>: NSHostingView<Content>, Scroll
     override func scrollWheel(with event: NSEvent) {
         MainActor.assumeIsolated {
             SubtitleScroll.shared.scroll(event.scrollingDeltaY, precise: event.hasPreciseScrollingDeltas,
-                                         momentum: event.momentumPhase != [], lines: LiveSession.shared.lines.count)
+                                         momentum: event.momentumPhase != [], ids: LiveSession.shared.lines.map(\.id))
         }
     }
 }
@@ -282,7 +299,7 @@ struct SubtitleView: View {
     @State private var textHeight: CGFloat = 0
 
     private var style: SubtitleStyle { styleOverride ?? settings.settings.subtitleStyle }
-    private var back: Int { sample == nil ? scroll.back : sampleBack }
+    private var reading: Bool { sample == nil ? scroll.reading : sampleBack > 0 }
     /// Lines laid out at once; the rows show the end of them.
     static let window = 8
 
@@ -295,26 +312,32 @@ struct SubtitleView: View {
     static func rows(_ style: SubtitleStyle) -> Int { min(4, max(1, style.lines)) }
     static func readingRows(_ style: SubtitleStyle) -> Int { max(rows(style), 4) }
     static func padding(_ look: CaptionLook) -> CGSize { CGSize(width: (look.size * 0.8).rounded(), height: (look.size * 0.45).rounded()) }
-    static func width(_ look: CaptionLook) -> CGFloat { look.measure + padding(look).width * 2 }
+    static func width(_ look: CaptionLook) -> CGFloat { look.measure + (padding(look).width + shadowRoom(look).width) * 2 }
+    /// Beyond the padding, so the shadow fits inside the view.
+    static func shadowRoom(_ look: CaptionLook) -> CGSize {
+        CGSize(width: max(0, look.shadowMargin + 2 - padding(look).width), height: max(0, look.shadowMargin - padding(look).height))
+    }
     /// Room above the text for the reading-back controls.
     static let controls: CGFloat = 40
     /// The column, its padding and the controls.
     static func height(_ look: CaptionLook, rows: Int) -> CGFloat {
-        look.column(rows: rows, ghost: 0.85) + padding(look).height + controls
+        look.column(rows: rows, ghost: 0.85) + padding(look).height + shadowRoom(look).height + controls
     }
 
     var body: some View {
         let all = sample.map(SubtitleView.identify) ?? session.lines
-        let lines = back > 0
-            ? Array(all[..<max(0, all.count - back)].suffix(Self.window))
+        let end = sample == nil ? scroll.end(in: all.map(\.id)) : max(0, all.count - sampleBack)
+        let newer = all.count - end
+        let lines = reading
+            ? Array(all[..<end].suffix(Self.window))
             : Array(all.filter { sample != nil || !quiet.stale.contains($0.id) }.suffix(Self.window))
-        let shown = !lines.isEmpty && (sample != nil || back > 0 || !quiet.idle)
+        let shown = !lines.isEmpty && (sample != nil || reading || !quiet.idle)
         let look = CaptionLook(style)
         let pad = Self.padding(look)
         let radius = (look.size * 0.6).rounded()
-        let backdrop = max(style.backgroundOpacity, back > 0 ? 0.6 : 0)
+        let backdrop = max(style.backgroundOpacity, reading ? 0.6 : 0)
         let boxHeight = textHeight + pad.height * 2
-        CaptionStack(lines: lines, look: look, rows: back > 0 ? Self.readingRows(style) : Self.rows(style)) { height in
+        CaptionStack(lines: lines, look: look, rows: reading ? Self.readingRows(style) : Self.rows(style)) { height in
             if textHeight != height { textHeight = height }
         }
         .padding(.horizontal, pad.width)
@@ -324,7 +347,7 @@ struct SubtitleView: View {
         .background(alignment: .bottom) {
             ZStack(alignment: .bottom) {
                 // The pointer box: the text, and the reading-back controls above it.
-                Color.clear.frame(height: boxHeight + (back > 0 ? 36 : 0))
+                Color.clear.frame(height: boxHeight + (reading ? 36 : 0))
                     .background(GeometryReader { geo in
                         Color.clear.onAppear { report(geo.frame(in: .global), geo) }
                             .onChange(of: geo.frame(in: .global)) { _, frame in report(frame, geo) }
@@ -338,9 +361,9 @@ struct SubtitleView: View {
         // Reading back: how far, and the way back, just above the text.
         .overlay(alignment: .bottomTrailing) {
             Group {
-                if back > 0 {
+                if reading {
                     HStack(spacing: 10) {
-                        Text("\(back) line\(back == 1 ? "" : "s") back")
+                        Text(newer == 0 ? "Reading back" : "\(newer) newer line\(newer == 1 ? "" : "s")")
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(.white.opacity(0.75))
                         Button { scroll.live() } label: {
@@ -365,12 +388,19 @@ struct SubtitleView: View {
             .padding(.bottom, boxHeight + 6)
             .animation(Theme.reduceMotion ? nil : .smooth(duration: CaptionStack.roll * CaptionStack.slowMotion), value: textHeight)
         }
+        // Room for the text's shadow, which the mask below would otherwise cut.
+        .padding(.horizontal, Self.shadowRoom(look).width)
+        .padding(.bottom, Self.shadowRoom(look).height)
+        .background(GeometryReader { geo in
+            Color.clear.onAppear { reportCanvas(geo.frame(in: .global), geo) }
+                .onChange(of: geo.frame(in: .global)) { _, frame in reportCanvas(frame, geo) }
+        })
         // Hovering fades the text under the pointer so what's beneath shows through; scrolling back closes the hole.
-        .mask { HoverHole(size: look.size, open: (sample == nil || sampleHover) && back == 0) }
+        .mask { HoverHole(size: look.size, open: (sample == nil || sampleHover) && !reading) }
         // Fades in quickly with the first words, out slowly when the room goes quiet.
         .opacity(shown ? 1 : 0)
         .animation(shown ? .easeOut(duration: 0.25) : .easeInOut(duration: 1.1), value: shown)
-        .animation(Theme.snappy, value: back)
+        .animation(Theme.snappy, value: reading)
         .onChange(of: shown, initial: true) { _, showing in
             guard sample == nil else { return }
             scroll.visible = showing
@@ -380,6 +410,13 @@ struct SubtitleView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: style.position == .bottom ? .bottom : .top)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(lines.last.map { "\($0.line.speaker): \($0.line.text)" } ?? "")
+    }
+
+    /// The whole view, where the hover hole is drawn.
+    private func reportCanvas(_ frame: CGRect, _ geo: GeometryProxy) {
+        guard sample == nil else { return }
+        let canvas = flip(frame, geo)
+        if canvas != scroll.canvas { scroll.canvas = canvas }
     }
 
     /// The pointer box: where the text is, not the empty rows above it.
@@ -392,33 +429,37 @@ struct SubtitleView: View {
     }
 }
 
-/// A soft hole in the subtitles' mask that follows the pointer: the text under it fades to almost nothing, with a
-/// feathered edge. It is wider than tall, like the lines it parts, so it uncovers a strip of what's beneath without
-/// hiding the rows above and below. It grows in from smaller when the pointer arrives, trails the pointer by a
-/// hair (so it glides rather than jitters) and shrinks away where the pointer left.
+/// A soft hole in the subtitles' mask that follows the pointer: the text under it fades away, and the fade eases out
+/// over a wide, feathered edge (a near-Gaussian falloff, not a disc with a rim). It is wider than tall, like the
+/// lines it parts, so it uncovers a strip of what's beneath without hiding the rows above and below. It grows in from
+/// smaller when the pointer arrives, trails the pointer by a hair (so it glides rather than jitters) and shrinks away
+/// where the pointer left.
 private struct HoverHole: View {
     @ObservedObject private var pointer = SubtitlePointer.shared
     let size: CGFloat
     let open: Bool
 
+    /// exp(-3x²) sampled: full at the centre, half by about 0.5, gone at the edge.
+    private static let falloff: [Gradient.Stop] = stride(from: 0.0, through: 1.0, by: 0.1).map { x in
+        .init(color: .black.opacity(x >= 1 ? 0 : exp(-3 * x * x) * (1 - x * x * x)), location: x)
+    }
+
     var body: some View {
         let shown = open && pointer.location != nil
-        let radius = max(64, size * 3.6)
+        let radius = max(90, size * 5)
         ZStack {
             Rectangle().fill(.black)
             Ellipse()
-                .fill(RadialGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.4),
-                                             .init(color: .black.opacity(0), location: 1)],
-                                     center: .center, startRadius: 0, endRadius: radius))
+                .fill(RadialGradient(stops: Self.falloff, center: .center, startRadius: 0, endRadius: radius))
                 .frame(width: radius * 2, height: radius * 2)
-                .scaleEffect(x: 1.5, y: 0.8)
-                .scaleEffect(shown ? 1 : 0.4)
-                .opacity(shown ? 0.95 : 0)
+                .scaleEffect(x: 1.45, y: 0.75)
+                .scaleEffect(shown ? 1 : 0.55)
+                .opacity(shown ? 0.97 : 0)
                 .position(pointer.location ?? pointer.last)
                 .blendMode(.destinationOut)
-                .animation(Theme.reduceMotion ? nil : .interactiveSpring(response: 0.2, dampingFraction: 0.9),
+                .animation(Theme.reduceMotion ? nil : .interactiveSpring(response: 0.24, dampingFraction: 0.92),
                            value: pointer.location ?? pointer.last)
-                .animation(Theme.reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.35, dampingFraction: 0.9),
+                .animation(Theme.reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.4, dampingFraction: 0.95),
                            value: shown)
         }
         .compositingGroup()

@@ -39,6 +39,9 @@ public struct SubtitleStyle: Codable, Sendable, Equatable {
     public var hideAfter = 8.0
     /// Background of the notch island.
     public var notchBackground: NotchBackground = .black
+    /// The notch island is Liquid Glass under black that comes down from the notch: how far down the black fades
+    /// to clear, as a share of the island below the notch (0 = glass right under the notch, 1 = black all the way).
+    public var notchFade = 0.55
 
     public init() {}
 
@@ -58,6 +61,7 @@ public struct SubtitleStyle: Codable, Sendable, Equatable {
         width = try c.decodeIfPresent(Double.self, forKey: .width) ?? d.width
         hideAfter = try c.decodeIfPresent(Double.self, forKey: .hideAfter) ?? d.hideAfter
         notchBackground = try c.decodeIfPresent(NotchBackground.self, forKey: .notchBackground) ?? d.notchBackground
+        notchFade = try c.decodeIfPresent(Double.self, forKey: .notchFade) ?? d.notchFade
     }
 
     /// `#RRGGBB` → components 0…1; nil when it doesn't parse.
