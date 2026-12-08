@@ -145,6 +145,9 @@ struct TranscriptPane: View {
     let tints: [String: Color]
     let query: String
     let menu: MeetingFileView.SpeakerMenu?
+    /// The line being heard, and playing from a line; nil when the Meeting has no audio.
+    var current: Int?
+    var play: ((TranscriptTurn) -> Void)?
 
     private var shown: [TranscriptTurn] {
         guard !query.isEmpty else { return turns }
@@ -159,7 +162,8 @@ struct TranscriptPane: View {
                     .font(Theme.ui).foregroundStyle(Theme.ink3).padding(.top, Theme.s4)
             }
             ForEach(shown) { turn in
-                TurnRow(turn: turn, header: !query.isEmpty || !turn.continued, tint: tint(turn.speaker), query: query, menu: menu)
+                TurnRow(turn: turn, header: !query.isEmpty || !turn.continued, tint: tint(turn.speaker), query: query, menu: menu,
+                        current: current == turn.id, play: play.map { play in { play(turn) } })
             }
         }
         .textSelection(.enabled)
@@ -174,6 +178,8 @@ private struct TurnRow: View {
     let tint: Color
     let query: String
     let menu: MeetingFileView.SpeakerMenu?
+    let current: Bool
+    let play: (() -> Void)?
     @State private var hover = false
 
     var body: some View {
@@ -188,19 +194,44 @@ private struct TurnRow: View {
             HStack(alignment: .firstTextBaseline, spacing: Theme.s2) {
                 Text(highlighted).font(Theme.reading).foregroundStyle(Theme.ink).lineSpacing(4)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                if !header { time.opacity(hover ? 1 : 0) }
+                if !header { time.opacity(hover || current ? 1 : 0) }
             }
         }
+        .padding(.vertical, current ? Theme.s1 : 0)
+        .padding(.horizontal, Theme.s2)
+        .background(RoundedRectangle(cornerRadius: Theme.r2, style: .continuous).fill(tint.opacity(current ? 0.1 : 0)))
+        .padding(.horizontal, -Theme.s2)
         .padding(.top, header ? Theme.s4 : Theme.s2)
+        .animation(Theme.gentle, value: current)
         .contentShape(Rectangle())
         .onHover { hover = $0 }
         .animation(Theme.fade, value: hover)
         .accessibilityElement(children: .combine)
     }
 
-    private var time: some View {
-        Text(MeetingFileView.shortTime(turn.time)).font(Theme.mono).foregroundStyle(Theme.ink3).fixedSize()
-            .accessibilityLabel("At \(turn.time)")
+    /// The time; with audio, a button that plays from this line (its play glyph shows on hover and while heard).
+    @ViewBuilder private var time: some View {
+        let label = HStack(spacing: 4) {
+            if play != nil {
+                Image(systemName: current ? "speaker.wave.2.fill" : "play.fill")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(current ? tint : Theme.ink2)
+                    .opacity(hover || current ? 1 : 0)
+                    .symbolEffect(.variableColor.iterative, isActive: current && !Theme.reduceMotion)
+            }
+            Text(MeetingFileView.shortTime(turn.time)).font(Theme.mono).foregroundStyle(current ? tint : Theme.ink3)
+        }
+        .fixedSize()
+        if let play {
+            Button(action: play) { label.padding(.horizontal, 6).frame(height: 20).contentShape(Capsule()) }
+                .buttonStyle(.plain)
+                .background(Capsule().fill(Theme.ink.opacity(hover ? 0.06 : 0)))
+                .padding(.trailing, -6)
+                .help("Play from \(MeetingFileView.shortTime(turn.time))")
+                .accessibilityLabel("Play from \(turn.time)")
+        } else {
+            label.accessibilityLabel("At \(turn.time)")
+        }
     }
 
     private var highlighted: AttributedString {

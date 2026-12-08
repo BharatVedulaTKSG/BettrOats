@@ -312,6 +312,7 @@ struct MeetingDetail<Actions: View>: View {
     @State private var pane = Pane.transcript
     @FocusState private var titleFocused: Bool
     @ObservedObject private var settings = SettingsModel.shared
+    @StateObject private var player = MeetingPlayer()
 
     var body: some View {
         GeometryReader { geometry in
@@ -321,6 +322,9 @@ struct MeetingDetail<Actions: View>: View {
                     header
                     if showsCalendarTip { calendarTip.padding(.top, Theme.s4).transition(.opacity) }
                     banner.padding(.top, Theme.s5)
+                    if let file, player.ready {
+                        AudioBar(player: player, turns: file.turns, tints: file.tints).padding(.top, Theme.s4).transition(Theme.rise)
+                    }
                     if file != nil, !wide {
                         Picker("Show", selection: $pane) { ForEach(Pane.allCases, id: \.self) { Text($0.rawValue) } }
                             .pickerStyle(.segmented).labelsHidden().frame(width: 220).padding(.top, Theme.s4)
@@ -354,6 +358,12 @@ struct MeetingDetail<Actions: View>: View {
         .animation(Theme.gentle, value: entry.state)
         .animation(Theme.gentle, value: file == nil)
         .animation(Theme.snappy, value: searching)
+        .task(id: "\(entry.id)|\(entry.state == .done)") {
+            guard entry.state == .done else { return }
+            await player.load(entry.folder)
+        }
+        .onDisappear { player.stop() }
+        .animation(Theme.gentle, value: player.ready)
         .task(id: "\(entry.id)|\(entry.meetingFile?.path ?? "")|\(fileVersion)") {
             file = entry.meetingFile.flatMap { try? String(contentsOf: $0, encoding: .utf8) }.map(LoadedMeeting.init)
         }
@@ -382,11 +392,20 @@ struct MeetingDetail<Actions: View>: View {
                 Text("\(file.turns.count) lines").font(Theme.meta).monospacedDigit().foregroundStyle(Theme.ink3)
             }
             .frame(maxWidth: Theme.measure).padding(.horizontal, Theme.s6)
-            ScrollView {
-                TranscriptPane(turns: file.turns, tints: file.tints, query: searching ? query : "", menu: speakerMenu)
-                    .frame(maxWidth: Theme.measure, alignment: .leading)
-                    .padding(.horizontal, Theme.s6).padding(.bottom, Theme.s8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    TranscriptPane(turns: file.turns, tints: file.tints, query: searching ? query : "", menu: speakerMenu,
+                                   current: player.current(in: file.turns),
+                                   play: player.ready ? { turn in player.play(from: turn.seconds) } : nil)
+                        .frame(maxWidth: Theme.measure, alignment: .leading)
+                        .padding(.horizontal, Theme.s6).padding(.bottom, Theme.s8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                // While playing, the line being heard stays in view.
+                .onChange(of: player.current(in: file.turns)) { _, id in
+                    guard player.playing, let id, !searching else { return }
+                    withAnimation(Theme.gentle) { proxy.scrollTo(id, anchor: .center) }
+                }
             }
             .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.025)],
                                  startPoint: .top, endPoint: .bottom))
