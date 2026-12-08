@@ -32,7 +32,7 @@
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>LSMinimumSystemVersion</key>
-    <string>14.2</string>
+    <string>26.0</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>BettrOats needs microphone access to record your side of a meeting.</string>
     <key>NSAudioCaptureUsageDescription</key>

@@ -13,8 +13,8 @@ cask "openoats" do
   end
 
   auto_updates true
-  # Homebrew uses major releases; the app bundle requires macOS 14.2+.
-  depends_on macos: :sonoma
+  # Homebrew uses major releases; the app bundle requires macOS 26+.
+  depends_on macos: :tahoe
 
   app "OpenOats.app"
 

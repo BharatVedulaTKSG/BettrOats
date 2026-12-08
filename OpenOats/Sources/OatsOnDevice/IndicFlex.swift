@@ -9,7 +9,6 @@ import OatsCore
 /// English letters, so Tinglish and Hinglish read naturally. Its language check picks the language of a stretch of
 /// speech from the ones you allow. Licence: Indic Open Model License v1.0, which asks for the credit in `credit`
 /// to be shown in the app, and for no third-party API hosting without Bodhan's approval.
-@available(macOS 15, *)
 public final class IndicFlex: @unchecked Sendable {
     public static let credit = IndicModelFiles.credit
     public static let repo = "Muesli-HQ/indic-transcribe-flex-coreml"

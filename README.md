@@ -49,7 +49,7 @@ Everything is transcribed on your Mac. Nothing is uploaded unless you choose a c
 
 ## Install
 
-**Requirements:** an Apple Silicon Mac with macOS 15 or later, and Swift 6.2 (from Xcode 26, or the Command Line
+**Requirements:** an Apple Silicon Mac with macOS 26 or later, and Swift 6.2 (from Xcode 26, or the Command Line
 Tools: `xcode-select --install`). Some visual effects, like Liquid Glass and the Icon Composer icon, need macOS 26.
 
 ### With Claude Code (easiest)

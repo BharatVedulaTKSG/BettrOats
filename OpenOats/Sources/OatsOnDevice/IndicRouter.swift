@@ -38,7 +38,7 @@ public final class IndicRouter: @unchecked Sendable {
 
     /// Text for `samples` in a language already known (live partials once a speaker is in Telugu, say).
     public func transcribe(_ samples: [Float], language: String) async -> (text: String, confidence: Double)? {
-        guard #available(macOS 15, *), let flex = await flex() as? IndicFlex,
+        guard let flex = await flex() as? IndicFlex,
               let result = try? flex.transcribe(Array(samples.suffix(30 * 16_000)), language: language, script: .romanised) else { return nil }
         return (result.text, result.confidence)
     }
@@ -47,7 +47,7 @@ public final class IndicRouter: @unchecked Sendable {
     /// English. Its language check alone is not enough: on short English ("right", "and", "hmm") it often picks
     /// Telugu or Hindi, so the reading must also be Indian words, not the English Parakeet heard (`isIndian`).
     public func read(_ samples: [Float], parakeetText: String) async -> (text: String, confidence: Double, language: String)? {
-        guard #available(macOS 15, *), let flex = await flex() as? IndicFlex,
+        guard let flex = await flex() as? IndicFlex,
               let both = try? flex.readIfIndian(Array(samples.suffix(30 * 16_000)), indian: languages, minimum: Self.minimumProbability),
               !both.reading.text.isEmpty,
               Self.isIndian(both.reading.text, english: [parakeetText, Self.englishOnly(both.english.text)] + known) else { return nil }
@@ -121,7 +121,7 @@ public final class IndicRouter: @unchecked Sendable {
         let task = lock.withLock { () -> Task<(any Sendable)?, Never> in
             if let loading { return loading }
             let task = Task<(any Sendable)?, Never> {
-                guard #available(macOS 15, *), IndicFlex.isDownloaded() else { return nil }
+                guard IndicFlex.isDownloaded() else { return nil }
                 return try? await IndicFlex()
             }
             loading = task

@@ -380,18 +380,14 @@ struct IndianLanguagesSection: View {
                 Toggle(name, isOn: binding(code))
             }
             if !model.settings.indianLanguages.isEmpty {
-                if #available(macOS 15, *) {
-                    LabeledContent("Model") {
-                        if let progress = app.indicDownload {
-                            ProgressView(value: progress).frame(width: 140)
-                        } else if IndicModelFiles.isDownloaded() {
-                            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).help("Downloaded")
-                        } else {
-                            Button("Download (1.2 GB)", action: app.downloadIndicModel)
-                        }
+                LabeledContent("Model") {
+                    if let progress = app.indicDownload {
+                        ProgressView(value: progress).frame(width: 140)
+                    } else if IndicModelFiles.isDownloaded() {
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).help("Downloaded")
+                    } else {
+                        Button("Download (1.2 GB)", action: app.downloadIndicModel)
                     }
-                } else {
-                    Text("Needs macOS 15 or later.").foregroundStyle(.secondary)
                 }
             }
         } header: { Text("Indian languages") } footer: {

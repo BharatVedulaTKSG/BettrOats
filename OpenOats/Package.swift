@@ -4,7 +4,7 @@ import PackageDescription
 
 let package = Package(
     name: "OpenOats",
-    platforms: [.macOS("14.2")],
+    platforms: [.macOS("26.0")],
     products: [
         .library(name: "OatsCore", targets: ["OatsCore"]),
         .library(name: "OatsOnDevice", targets: ["OatsOnDevice"]),

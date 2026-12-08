@@ -46,7 +46,6 @@ import Testing
                                      english: ["But uh EID lay do any clear good chips.", IndicRouter.englishOnly("But EID ledu ani clear cut cheppese")]))
     }
 
-    @available(macOS 15, *)
     @Test func theModelsRedactionMarkerIsDropped() {
         #expect(IndicFlex.clean("Yeah REDACTED sure") == "Yeah sure")
         #expect(IndicFlex.clean("[REDACTED]") == "")

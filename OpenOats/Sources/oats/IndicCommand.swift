@@ -6,7 +6,6 @@ import OatsOnDevice
 /// progress; `oats indic <audio> [--language te] [--allow en,te,hi]` checks the language and transcribes up to
 /// 30 s, in mixed script.
 func indicCommand(_ args: [String]) async throws {
-    guard #available(macOS 15, *) else { throw CLIError("The Indian-language model needs macOS 15 or later.") }
     if args.contains("--download") {
         try await IndicFlex.download { p in
             FileHandle.standardError.write(Data(String(format: "\rDownloading the Indian-language model… %3.0f%%", p * 100).utf8))
@@ -46,7 +45,6 @@ func indicCommand(_ args: [String]) async throws {
 /// the mixed-script and romanised readings, and whether the router would now keep it as an Indian language. Rows go
 /// to `--out` (they hold the call's words, so keep the file local); the summary counts go to stdout.
 func indicAudit(_ id: String, track: Track, out: String?) async throws {
-    guard #available(macOS 15, *) else { throw CLIError("The Indian-language model needs macOS 15 or later.") }
     guard let folder = meetingStore.folder(id: id), let audio = folder.trackFiles(track).first,
           let segments = folder.readCheckpoint(track.rawValue, as: [TimedSegment].self) else {
         throw CLIError("No Meeting \(id) with a transcribed \(track.rawValue) track.")

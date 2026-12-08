@@ -319,27 +319,20 @@ private struct GlassGroup<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
-        if #available(macOS 26.0, *) {
-            GlassEffectContainer(spacing: 10) { content }
-        } else {
-            content
-        }
+        GlassEffectContainer(spacing: 10) { content }
     }
 }
 
 extension View {
-    /// A Liquid Glass tile on macOS 26 and later; a material card before.
+    /// A Liquid Glass tile; a solid one with Reduce Transparency.
     @ViewBuilder func glassTile(radius: CGFloat, tint: Color? = nil, interactive: Bool = false) -> some View {
         if NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
             // Reduce Transparency: a solid tile with a defined edge.
             background(Theme.raised, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(Theme.line))
-        } else if #available(macOS 26.0, *) {
+        } else {
             let glass: Glass = tint.map { Glass.regular.tint($0) } ?? .regular
             glassEffect(interactive ? glass.interactive() : glass, in: .rect(cornerRadius: radius, style: .continuous))
-        } else {
-            background(.regularMaterial, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(.white.opacity(0.08)))
         }
     }
 }
