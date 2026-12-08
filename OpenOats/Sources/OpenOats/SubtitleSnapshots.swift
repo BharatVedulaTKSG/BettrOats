@@ -55,7 +55,8 @@ enum SubtitleSnapshots {
         // The pointer over the words opens a hole to what's beneath.
         let look = CaptionLook(stage.style)
         let height = SubtitleView.height(look, rows: SubtitleView.rows(stage.style))
-        SubtitlePointer.shared.location = CGPoint(x: look.measure * 0.42, y: height - SubtitleView.padding(look).height - look.pitch * 1.2)
+        SubtitlePointer.shared.location = CGPoint(x: look.measure * 0.42,
+                                                  y: height - SubtitleView.shadowRoom(look).height - SubtitleView.padding(look).height - look.pitch * 1.2)
         stage.hover = true
         await pause(0.6)
         draw("hover-hole")
@@ -83,6 +84,15 @@ enum SubtitleSnapshots {
             await pause(fraction == 0 ? 0.03 : 0.25 * CaptionStack.roll * 8)
             draw("slow-roll-\(Int(fraction * 100))pct")
         }
+        // The recogniser rewriting the end of the line it already showed: "last" becomes "last night," while new
+        // words arrive. The rewritten word must change in place, at full strength, while only the new ones fade.
+        stage.lines[1].text = "Sounds good. I finished the onboarding screens last"
+        await pause(4)
+        stage.lines[1].text = "Sounds good. I finished the onboarding screens last night, and the"
+        for fraction in [0.0, 0.5] {
+            await pause(fraction == 0 ? 0.03 : 0.5 * CaptionStack.fadeIn * 8)
+            draw("slow-rewrite-\(Int(fraction * 100))pct")
+        }
         CaptionStack.slowMotion = 1
         await pause(0.5)
         // Without a background (text and a shadow only); the backing above hugs the rows that have text.
@@ -97,7 +107,8 @@ enum SubtitleSnapshots {
         draw("no-background-two-turns")
         window.close()
 
-        // The notch island, over the top of a stand-in desktop.
+        // The notch island, over the top of a stand-in desktop (without its glass, which only draws on a screen).
+        NotchView.glass = false
         let notch = CGSize(width: 190, height: 32)
         let notchStage = Stage()
         notchStage.lines = stage.lines
@@ -110,7 +121,13 @@ enum SubtitleSnapshots {
         }.frame(width: islandSize.width, height: islandSize.height))
         island.orderFront(nil)
         await pause(1)
-        Snapshots.draw(island, to: folder.appendingPathComponent("notch-island.png"))
+        let saved = SettingsModel.shared.settings.subtitleStyle
+        for fade in [0.55, 0.15] {
+            SettingsModel.shared.settings.subtitleStyle.notchFade = fade
+            await pause(0.6)
+            Snapshots.draw(island, to: folder.appendingPathComponent("notch-island-fade-\(Int(fade * 100)).png"))
+        }
+        SettingsModel.shared.settings.subtitleStyle = saved
         island.close()
     }
 
@@ -125,8 +142,11 @@ enum SubtitleSnapshots {
         while shown < words.count {
             shown = min(words.count, shown + sizes[n % sizes.count])
             n += 1
+            // Like Parakeet, a partial's last word often lacks the punctuation the next update gives it.
+            var said = Array(words.prefix(shown))
+            if shown < words.count, let last = said.last { said[said.count - 1] = last.trimmingCharacters(in: .punctuationCharacters) }
             let line = LiveLine(kind: .partial, track: track, start: start, end: start + Double(shown) * 0.35,
-                                text: words.prefix(shown).joined(separator: " "), name: name)
+                                text: said.joined(separator: " "), name: name)
             if stage.lines.count > index { stage.lines[index] = line } else { stage.lines.append(line) }
             await chunk(n)
             await pause(0.5)

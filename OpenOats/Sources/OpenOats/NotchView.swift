@@ -18,6 +18,8 @@ struct NotchView: View {
 
     private var style: SubtitleStyle { settings.settings.subtitleStyle }
     static let ear: CGFloat = 10
+    /// Off for the offscreen snapshots only: Liquid Glass doesn't draw outside a real screen.
+    @MainActor static var glass = true
     static let rows = 2
     static let ghost: CGFloat = 0.6
 
@@ -30,16 +32,19 @@ struct NotchView: View {
 
     var body: some View {
         let all = sample.map(SubtitleView.identify) ?? session.lines
-        let back = sample == nil ? scroll.back : 0
-        let lines = back > 0
-            ? Array(all[..<max(0, all.count - back)].suffix(SubtitleView.window))
+        let reading = sample == nil && scroll.reading
+        let end = reading ? scroll.end(in: all.map(\.id)) : all.count
+        let newer = all.count - end
+        let lines = reading
+            ? Array(all[..<end].suffix(SubtitleView.window))
             : Array(all.filter { sample != nil || !quiet.stale.contains($0.id) }.suffix(SubtitleView.window))
-        let open = !lines.isEmpty && (sample != nil || back > 0 || scroll.hovering || !quiet.idle)
+        let open = !lines.isEmpty && (sample != nil || reading || scroll.hovering || !quiet.idle)
         let look = CaptionLook.notch(style)
         let width = open ? Self.openWidth(notch: notch) : notch.width
         let height = open ? Self.openHeight(notch: notch, look: look) : notch.height
+        let shape = NotchShape(ear: open ? Self.ear : 0, radius: open ? 22 : notch.height > 0 ? 8 : 0)
         ZStack(alignment: .bottom) {
-            Color.black
+            Self.blackFade(notch: notch.height, height: height, fade: style.notchFade)
             CaptionStack(lines: lines, look: look, rows: Self.rows, ghost: Self.ghost)
                 .padding(.horizontal, Self.ear + 22)
                 .padding(.bottom, 10)
@@ -47,8 +52,8 @@ struct NotchView: View {
                 .blur(radius: open || reduceMotion ? 0 : 6)
                 // Text arrives once the island has mostly opened, and leaves first when it closes.
                 .animation(open ? .easeOut(duration: 0.25).delay(0.12) : .easeOut(duration: 0.12), value: open)
-            if back > 0 {
-                Text("\(back) back").font(.system(size: 11, weight: .semibold)).foregroundStyle(.white.opacity(0.7))
+            if reading {
+                Text(newer == 0 ? "Reading back" : "\(newer) newer").font(.system(size: 11, weight: .semibold)).foregroundStyle(.white.opacity(0.7))
                     .padding(.horizontal, 8).padding(.vertical, 3)
                     .background(.white.opacity(0.12), in: Capsule())
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
@@ -56,7 +61,10 @@ struct NotchView: View {
             }
         }
         .frame(width: width, height: height)
-        .clipShape(NotchShape(ear: open ? Self.ear : 0, radius: open ? 22 : notch.height > 0 ? 8 : 0))
+        .clipShape(shape)
+        // Liquid Glass behind the black, in the island's own outline; dark, so white text reads on it.
+        .glassEffect(Self.glass ? .regular.tint(.black.opacity(0.2)) : .identity, in: shape)
+        .environment(\.colorScheme, .dark)
         .opacity(open || notch.width > 0 ? 1 : 0)
         // The island grows like a drop leaving the notch: a soft spring, a little give only on opening.
         .animation(reduceMotion ? .easeOut(duration: 0.2) : open ? .spring(duration: 0.5, bounce: 0.18) : .spring(duration: 0.4, bounce: 0),
@@ -73,6 +81,19 @@ struct NotchView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(lines.last.map { "\($0.line.speaker): \($0.line.text)" } ?? "")
+    }
+
+    /// Solid black behind the hardware notch, so the island is one with it, then an eased fade to clear over `fade`
+    /// of the rest of the island, letting the glass show through below.
+    static func blackFade(notch: CGFloat, height: CGFloat, fade: Double) -> some View {
+        let start = height > 0 ? min(1, notch / height) : 1
+        let end = start + max(0.06, min(1, fade)) * (1 - start)
+        // Smoothstep, sampled, so the black has no visible edge where it ends.
+        let stops = [Gradient.Stop(color: .black, location: 0), .init(color: .black, location: start)]
+            + stride(from: 0.2, through: 1.0, by: 0.2).map { t in
+                Gradient.Stop(color: .black.opacity(1 - t * t * (3 - 2 * t)), location: start + (end - start) * t)
+            }
+        return LinearGradient(stops: stops, startPoint: .top, endPoint: .bottom)
     }
 
     /// The scroll box in window coordinates (origin bottom left), for the overlay's pointer check.

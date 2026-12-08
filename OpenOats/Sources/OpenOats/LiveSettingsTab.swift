@@ -33,6 +33,11 @@ struct LiveTab: View {
                 Section {
                     ColorPicker("Text colour", selection: color(\.textColor), supportsOpacity: false)
                     Toggle("Speaker names", isOn: style.showSpeaker)
+                    LabeledContent("Black fade") {
+                        Slider(value: style.notchFade, in: 0...1)
+                        Text("\(Int(style.wrappedValue.notchFade * 100))%").monospacedDigit().frame(width: 44, alignment: .trailing)
+                    }
+                    .help("How far the black from the notch reaches down the island before it fades into glass.")
                     LabeledContent("Hide after") {
                         Slider(value: style.hideAfter, in: 3...30, step: 1)
                         Text("\(Int(style.wrappedValue.hideAfter)) s").monospacedDigit().frame(width: 44, alignment: .trailing)

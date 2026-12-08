@@ -228,6 +228,17 @@ struct LiveTranscriptWindow: View {
                 .frame(maxWidth: .infinity)
                 .animation(Theme.gentle, value: lines.map(\.id))
             }
+            // Scrolling yourself stops the following, so new lines never pull you away from what you're reading;
+            // scrolling back down to the end picks it up again.
+            // (Read from the offset, so a mouse wheel counts as well as a trackpad: the offset goes up only when the
+            // reader scrolls up, never when lines are added below.)
+            .onScrollGeometryChange(for: ScrollSpot.self) { geo in
+                ScrollSpot(offset: geo.contentOffset.y, content: geo.contentSize.height,
+                           atEnd: geo.contentOffset.y + geo.containerSize.height >= geo.contentSize.height - 32)
+            } action: { old, new in
+                if new.offset < old.offset - 1, new.content == old.content { follow = false }
+                else if new.atEnd, !old.atEnd, !follow { follow = true }
+            }
             .onChange(of: lines.map { "\($0.id)\($0.line.text.count)" }) {
                 guard follow else { return }
                 withAnimation(Theme.gentle) { proxy.scrollTo("end", anchor: .bottom) }
@@ -245,6 +256,13 @@ struct LiveTranscriptWindow: View {
         }
         .padding(.top, Theme.s6)
     }
+}
+
+/// Where the Live window's transcript is scrolled to.
+private struct ScrollSpot: Equatable {
+    var offset: CGFloat
+    var content: CGFloat
+    var atEnd: Bool
 }
 
 /// One line: time and speaker in a narrow gutter, the text at reading size. A partial is quieter, with a caret.

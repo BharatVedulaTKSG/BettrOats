@@ -8,11 +8,12 @@ import SwiftUI
 /// - Text is left-aligned in a column of fixed width, so a word never moves sideways once it is on screen; only the
 ///   words after one the recogniser rewrites can move.
 /// - A line keeps its identity from partial to final, so committing it changes nothing.
-/// - New words fade in where they land (0.3 s ease-out, from a 1.5 pt blur); nothing scales or re-enters.
+/// - Words appended since the last update fade in where they land (0.25 s ease-out from 20%); a word the recogniser
+///   rewrites in place just changes, so nothing already on screen blinks. Nothing scales or re-enters.
 /// - The column moves only when a row fills or a new turn starts: everything rises together (0.45 s, critically
 ///   damped), the new row coming up from under a soft bottom edge, and the oldest row dissolves into a soft top
 ///   edge instead of stepping through blur levels.
-/// - One paragraph per speaker turn, with a small, tinted name in capitals as the only speaker cue.
+/// - Each line (utterance) starts a row of its own; a small, tinted name in capitals opens each speaker's turn.
 struct CaptionStack: View {
     var lines: [(line: LiveLine, id: String)]
     var look: CaptionLook
@@ -28,7 +29,7 @@ struct CaptionStack: View {
     @MainActor static var slowMotion: Double = 1
 
     /// Words fading in: quick enough to keep up with speech (partials land every ~0.5 s), slow enough not to pop.
-    static let fadeIn = 0.3
+    static let fadeIn = 0.25
     /// Rows rising when one fills: critically damped, no overshoot.
     static let roll = 0.45
 
@@ -37,9 +38,12 @@ struct CaptionStack: View {
         let column = look.column(rows: rows, ghost: ghost)
         let fade = (reduceMotion ? 0.18 : Self.fadeIn) * Self.slowMotion
         let roll: Animation? = reduceMotion ? nil : .smooth(duration: Self.roll * Self.slowMotion)
-        VStack(alignment: .leading, spacing: look.paragraphSpacing) {
+        VStack(alignment: .leading, spacing: 0) {
             ForEach(paragraphs) { paragraph in
                 text(paragraph)
+                    // A new speaker gets a little more air than the next line of the same one.
+                    .padding(.top, paragraph.id == paragraphs.first?.id ? 0
+                             : paragraph.opensTurn ? look.paragraphSpacing : look.lineGap)
                     .lineSpacing(look.lineSpacing)
                     .contentTransition(.identity) // words change in place; the renderer fades the new ones
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -53,9 +57,9 @@ struct CaptionStack: View {
         }
         .fixedSize(horizontal: false, vertical: true)
         .keyframeAnimator(initialValue: 1.0, trigger: differ.version) { content, progress in
-            content.textRenderer(FreshWordsRenderer(progress: progress, blur: reduceMotion ? 0 : look.size * 0.08))
+            content.textRenderer(FreshWordsRenderer(progress: progress))
         } keyframes: { _ in
-            MoveKeyframe(0.0)
+            MoveKeyframe(0.2)
             LinearKeyframe(1.0, duration: fade, timingCurve: .easeOut)
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
@@ -66,18 +70,23 @@ struct CaptionStack: View {
         // Rows rise together only when one fills; a new partial that fits the row moves nothing.
         .animation(roll, value: paragraphs.map(\.text))
         .animation(roll, value: rows)
+        // The fade at the top, and a soft edge under the newest row for rows rising into view. The mask reaches past
+        // the column's sides and bottom so the text's shadow isn't cut off.
         .mask {
+            let margin = look.shadowMargin, total = column + margin
             LinearGradient(stops: [.init(color: .clear, location: 0),
-                                   .init(color: .black, location: look.pitch * ghost / column),
-                                   .init(color: .black, location: 1 - look.foot * 0.4 / column),
+                                   .init(color: .black, location: look.pitch * ghost / total),
+                                   .init(color: .black, location: (column + margin * 0.35) / total),
                                    .init(color: .black.opacity(0), location: 1)],
                            startPoint: .top, endPoint: .bottom)
+                .padding(.horizontal, -margin)
+                .padding(.bottom, -margin)
         }
     }
 
     private func text(_ paragraph: CaptionParagraph) -> Text {
         var out = Text(verbatim: "")
-        if look.speakers {
+        if look.speakers, paragraph.opensTurn {
             let cue = Text(verbatim: paragraph.speaker.uppercased())
                 .font(.system(size: look.size * 0.6, weight: .semibold))
                 .tracking(look.size * 0.05)
@@ -101,12 +110,11 @@ struct CaptionStack: View {
 /// Marks the words that just arrived.
 struct FreshWords: TextAttribute {}
 
-/// Draws the marked words at `progress` opacity, sharpening from a slight blur; everything else as usual.
-/// `progress` comes frame by frame from the keyframe animator and is deliberately not animatable: otherwise the
-/// rows' roll-up spring, running in the same transaction, would interpolate it and the fade would never start at 0.
+/// Draws the marked words at `progress` opacity; everything else as usual. No blur: a filter per run each frame
+/// costs more and shimmers. `progress` comes frame by frame from the keyframe animator and is deliberately not
+/// animatable: otherwise the rows' roll-up spring, running in the same transaction, would interpolate it.
 struct FreshWordsRenderer: TextRenderer {
     var progress: Double
-    var blur: CGFloat
 
     func draw(layout: Text.Layout, in context: inout GraphicsContext) {
         for line in layout {
@@ -117,7 +125,6 @@ struct FreshWordsRenderer: TextRenderer {
                 }
                 var copy = context
                 copy.opacity = progress
-                if blur > 0 { copy.addFilter(.blur(radius: blur * (1 - progress))) }
                 copy.draw(run)
             }
         }
@@ -137,7 +144,11 @@ struct CaptionLook {
 
     var lineSpacing: CGFloat { (size * 0.16).rounded() }
     var pitch: CGFloat { lineHeight + lineSpacing }
-    var paragraphSpacing: CGFloat { (size * 0.3).rounded() }
+    /// Between speakers, and between two lines of one speaker.
+    var paragraphSpacing: CGFloat { (size * 0.45).rounded() }
+    var lineGap: CGFloat { (size * 0.18).rounded() }
+    /// How far the shadow reaches past the glyphs.
+    var shadowMargin: CGFloat { shadow ? 12 : 2 }
     /// Room under the newest row for descenders and the shadow.
     var foot: CGFloat { (size * 0.3).rounded() }
     /// About 75 characters a row: past that the eye loses the next line.
@@ -167,7 +178,7 @@ struct CaptionLook {
         var look = CaptionLook(style)
         look.size = CGFloat(min(style.fontSize, 17))
         look.font = .system(size: look.size, weight: .medium)
-        look.shadow = false
+        look.shadow = style.notchFade < 1 // over the glass part of the island
         look.lineHeight = lineHeight(family: nil, size: look.size, bold: false)
         return look
     }
