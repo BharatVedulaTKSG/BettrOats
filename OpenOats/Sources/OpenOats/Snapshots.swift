@@ -30,8 +30,7 @@ enum Snapshots {
             await SubtitleSnapshots.run(into: folder)
             return
         }
-        // `BETTROATS_SNAPSHOTS_ONLY=meetings`: just the Meetings window, drawn offscreen (no permission needed), wide
-        // and narrow. For checking a layout change; the README pictures still come from the screen.
+        if ProcessInfo.processInfo.environment["BETTROATS_SNAPSHOTS_ONLY"] == "features" { return await FeatureSnapshots.run(into: folder) }
         // `BETTROATS_SNAPSHOTS_ONLY=about`: About and each page of What's New, drawn offscreen.
         if ProcessInfo.processInfo.environment["BETTROATS_SNAPSHOTS_ONLY"] == "about" {
             let about = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 520, height: 1400), styleMask: [.titled], backing: .buffered, defer: false)
@@ -53,6 +52,8 @@ enum Snapshots {
             }
             return
         }
+        // `BETTROATS_SNAPSHOTS_ONLY=meetings`: just the Meetings window, drawn offscreen (no permission needed), wide
+        // and narrow. For checking a layout change; the README pictures still come from the screen.
         if ProcessInfo.processInfo.environment["BETTROATS_SNAPSHOTS_ONLY"] == "meetings" {
             AppActions.openMainWindow()
             await pause(2)

@@ -3,6 +3,7 @@ import AVFoundation
 import OatsCapture
 import OatsCore
 import SwiftUI
+import UserNotifications
 
 /// What Settings and onboarding bind to, one instance for both windows. Every change is saved at once; API keys go
 /// to the Keychain.
@@ -256,6 +257,8 @@ final class SettingsModel: ObservableObject {
 
     @Published private(set) var accessibility = TeamsWindows.allowed
     @Published private(set) var screenRecording = TeamsRing.allowed
+    /// Notifications: nil until read, then whether banners are allowed.
+    @Published private(set) var notifications: UNAuthorizationStatus?
 
     /// Re-reads every permission (on opening Settings and on coming back from System Settings).
     func refreshPermissions() {
@@ -263,6 +266,28 @@ final class SettingsModel: ObservableObject {
         accessibility = TeamsWindows.allowed
         screenRecording = TeamsRing.allowed
         refreshCalendarAccess()
+        refreshNotifications()
+    }
+
+    static let notificationSettings = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension")!
+
+    func refreshNotifications() {
+        guard Bundle.main.bundleIdentifier != nil else { return }
+        UNUserNotificationCenter.current().getNotificationSettings { settings in
+            let status = settings.authorizationStatus
+            Task { @MainActor in if SettingsModel.shared.notifications != status { SettingsModel.shared.notifications = status } }
+        }
+    }
+
+    /// Asks the first time; afterwards only System Settings can change it.
+    func requestNotifications() {
+        guard notifications == .notDetermined, Bundle.main.bundleIdentifier != nil else {
+            NSWorkspace.shared.open(Self.notificationSettings)
+            return
+        }
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in
+            Task { @MainActor in SettingsModel.shared.refreshNotifications() }
+        }
     }
 
     static let microphoneSettings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!

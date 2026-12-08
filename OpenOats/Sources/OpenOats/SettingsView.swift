@@ -81,6 +81,10 @@ struct GeneralTab: View {
                 Toggle("Title from Calendar", isOn: model.calendarTitles)
                     .help("Otherwise, names the Meeting after the calendar event you were in.")
                     .accessibilityIdentifier("settings.titleFromCalendar")
+                Toggle("Keep shared-screen snapshots", isOn: $model.settings.shareSnapshots)
+                    .help("While recording a Teams call, saves a picture of the call window each time it changes (a new slide), shown with the Meeting. Only the call window, never your screen.")
+                    .accessibilityIdentifier("settings.shareSnapshots")
+                    .onChange(of: model.settings.shareSnapshots) { _, on in if on, !TeamsRing.allowed { TeamsRing.requestAccess() } }
             }
             Section("Microphone") {
                 Toggle("Remove echo", isOn: $model.settings.echoCancellation)
@@ -140,13 +144,13 @@ struct PermissionsSection: View {
         Section {
             row("Microphone", "mic", allowed: model.mic == .authorized, url: SettingsModel.microphoneSettings,
                 why: "To record you.", ask: model.mic == .notDetermined)
-            if s.titleFromTeams || s.followTeamsMute || s.separateSpeakers && s.teamsSpeakerNames {
+            if s.titleFromTeams || s.followTeamsMute || s.separateSpeakers && s.teamsSpeakerNames || s.shareSnapshots {
                 row("Accessibility", "accessibility", allowed: model.accessibility, url: TeamsWindows.privacySettings,
                     why: "To read Teams' window titles, mute button and participants.")
             }
-            if s.separateSpeakers && s.teamsSpeakerNames && s.teamsSpeakingRing {
+            if s.separateSpeakers && s.teamsSpeakerNames && s.teamsSpeakingRing || s.shareSnapshots {
                 row("Screen Recording", "rectangle.dashed.badge.record", allowed: model.screenRecording, url: TeamsRing.privacySettings,
-                    why: "To see Teams' speaking ring. Takes effect after BettrOats restarts.")
+                    why: "To see Teams' speaking ring and keep shared-screen snapshots. Takes effect after BettrOats restarts.")
             }
             if model.calendarAllowed || model.calendarDenied {
                 row("Calendars", "calendar", allowed: model.calendarAllowed, url: CalendarTitles.privacySettings,

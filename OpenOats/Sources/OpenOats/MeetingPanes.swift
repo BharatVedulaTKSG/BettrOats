@@ -148,6 +148,10 @@ struct TranscriptPane: View {
     /// The line being heard, and playing from a line; nil when the Meeting has no audio.
     var current: Int?
     var play: ((TranscriptTurn) -> Void)?
+    /// Choosing lines to remove: the chosen ones; nil when not choosing.
+    var selection: Binding<Set<Int>>? = nil
+    /// Starts choosing lines from this one (its context menu); nil when lines can't be removed.
+    var startSelecting: ((TranscriptTurn) -> Void)? = nil
 
     private var shown: [TranscriptTurn] {
         guard !query.isEmpty else { return turns }
@@ -163,13 +167,43 @@ struct TranscriptPane: View {
             }
             ForEach(shown) { turn in
                 TurnRow(turn: turn, header: !query.isEmpty || !turn.continued, tint: tint(turn.speaker), query: query, menu: menu,
-                        current: current == turn.id, play: play.map { play in { play(turn) } })
+                        current: current == turn.id, play: selection == nil ? play.map { play in { play(turn) } } : nil,
+                        selected: selection.map { $0.wrappedValue.contains(turn.id) })
+                    .modifier(ToggleOnTap(id: turn.id, selection: selection))
+                    .contextMenu {
+                        if let startSelecting, selection == nil { Button("Remove Lines\u{2026}") { startSelecting(turn) } }
+                    }
             }
         }
-        .textSelection(.enabled)
+        .modifier(SelectableText(on: selection == nil))
     }
 
     private func tint(_ speaker: String?) -> Color { speaker.flatMap { tints[$0] } ?? Theme.ink2 }
+}
+
+private struct SelectableText: ViewModifier {
+    let on: Bool
+    func body(content: Content) -> some View {
+        if on { content.textSelection(.enabled) } else { content.textSelection(.disabled) }
+    }
+}
+
+/// While choosing lines, a click on a line chooses it (or not); otherwise clicks and text selection work as usual.
+private struct ToggleOnTap: ViewModifier {
+    let id: Int
+    let selection: Binding<Set<Int>>?
+
+    func body(content: Content) -> some View {
+        if let selection {
+            content.contentShape(Rectangle()).onTapGesture {
+                if selection.wrappedValue.contains(id) { selection.wrappedValue.remove(id) } else { selection.wrappedValue.insert(id) }
+            }
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { if selection.wrappedValue.contains(id) { selection.wrappedValue.remove(id) } else { selection.wrappedValue.insert(id) } }
+        } else {
+            content
+        }
+    }
 }
 
 private struct TurnRow: View {
@@ -180,9 +214,27 @@ private struct TurnRow: View {
     let menu: MeetingFileView.SpeakerMenu?
     let current: Bool
     let play: (() -> Void)?
+    /// While choosing lines to remove: whether this one is chosen.
+    var selected: Bool? = nil
     @State private var hover = false
 
     var body: some View {
+        HStack(alignment: .top, spacing: Theme.s2) {
+            if let selected {
+                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 15)).foregroundStyle(selected ? Theme.recording : Theme.ink3)
+                    .padding(.top, header ? Theme.s4 + 1 : Theme.s2 + 1)
+                    .transition(.opacity.combined(with: .move(edge: .leading)))
+                    .accessibilityLabel(selected ? "Selected" : "Not selected")
+            }
+            row
+        }
+        .background(RoundedRectangle(cornerRadius: Theme.r2, style: .continuous).fill(Theme.recording.opacity(selected == true ? 0.08 : 0))
+            .padding(.horizontal, -Theme.s2).padding(.top, header ? Theme.s3 : Theme.s1))
+        .animation(Theme.snappy, value: selected)
+    }
+
+    private var row: some View {
         VStack(alignment: .leading, spacing: Theme.s1) {
             if header {
                 HStack(alignment: .center, spacing: Theme.s2) {

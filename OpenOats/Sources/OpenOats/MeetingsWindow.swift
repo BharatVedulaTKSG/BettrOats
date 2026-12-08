@@ -10,10 +10,21 @@ struct MeetingsWindow: View {
     @State private var deleting: MeetingEntry?
     @State private var problem: String?
     @State private var dropping = false
+    /// Everyone in the Meetings (People section), and the one whose Meetings the list shows; nil shows all.
+    @State private var people: [PeopleIndex.Person] = []
+    @State private var person: String?
+    @StateObject private var upNext = UpNextModel.shared
+    /// The upcoming meeting whose prep notes the detail shows instead of a Meeting.
+    @State private var preparing: CalendarEvent?
     @FocusState private var listFocused: Bool
 
     private var notesFolder: URL { model.settings.load().notesFolder }
     private var selected: MeetingEntry? { entries.first { $0.id == model.selection } }
+    /// The Meetings the list shows: all, or those with the chosen person.
+    private var listed: [MeetingEntry] {
+        guard let person, let ids = people.first(where: { $0.name == person })?.meetings else { return entries }
+        return entries.filter { ids.contains($0.id) }
+    }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -30,14 +41,21 @@ struct MeetingsWindow: View {
         }
         .onAppear {
             refresh()
+            upNext.start()
             listFocused = true
         }
         .onReceive(model.objectWillChange) { DispatchQueue.main.async { refresh() } }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in refresh() }
-        .confirmationDialog("Delete this Meeting?", isPresented: Binding { deleting != nil } set: { if !$0 { deleting = nil } }) {
-            Button("Delete", role: .destructive) { if let entry = deleting { perform { try model.store.delete(entry) } } }
+        .onReceive(NotificationCenter.default.publisher(for: FeatureSnapshots.choosePerson)) { person = $0.object as? String }
+        .onReceive(NotificationCenter.default.publisher(for: FeatureSnapshots.openPrep)) { preparing = $0.object as? CalendarEvent }
+        .onChange(of: person) {
+            // The chosen person's newest Meeting, unless the selected one is with them.
+            if let first = listed.first, !listed.contains(where: { $0.id == model.selection }) { model.selection = first.id }
+        }
+        .confirmationDialog("Move this Meeting to the Trash?", isPresented: Binding { deleting != nil } set: { if !$0 { deleting = nil } }) {
+            Button("Move to Trash", role: .destructive) { if let entry = deleting { perform { try model.store.trash(entry) } } }
         } message: {
-            Text("The Meeting file and its audio are deleted.")
+            Text("The Meeting file and its audio go to the Trash. Restore it from Recently Deleted until the Trash is emptied.")
         }
         .alert(problem ?? "", isPresented: Binding { problem != nil } set: { if !$0 { problem = nil } }) {}
     }
@@ -49,13 +67,17 @@ struct MeetingsWindow: View {
             HStack(alignment: .firstTextBaseline) {
                 Text("Meetings").font(Theme.heading).foregroundStyle(Theme.ink).accessibilityAddTraits(.isHeader)
                 Spacer()
-                if !entries.isEmpty { Text("\(entries.count)").font(Theme.meta).monospacedDigit().foregroundStyle(Theme.ink3) }
+                if !entries.isEmpty { Text("\(listed.count)").font(Theme.meta).monospacedDigit().foregroundStyle(Theme.ink3) }
             }
             .padding(.horizontal, Theme.s5).padding(.top, 44).padding(.bottom, Theme.s3)
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 2, pinnedViews: .sectionHeaders) {
-                        ForEach(Self.days(entries), id: \.0) { day, rows, recent in
+                        UpNextSection(model: upNext, selected: preparing?.id) { event in
+                            withAnimation(Theme.snappy) { preparing = event }
+                        }
+                        PeopleSection(people: people, selected: $person)
+                        ForEach(Self.days(listed), id: \.0) { day, rows, recent in
                             Section {
                                 ForEach(rows) { row($0, recent: recent) }
                             } header: {
@@ -67,17 +89,21 @@ struct MeetingsWindow: View {
                         }
                     }
                     .padding(.horizontal, Theme.s3).padding(.bottom, Theme.s4)
-                    .animation(Theme.gentle, value: entries)
+                    .animation(Theme.gentle, value: listed)
                 }
-                .onChange(of: model.selection) { _, id in withAnimation(Theme.snappy) { proxy.scrollTo(id) } }
+                .onChange(of: model.selection) { _, id in
+                    if !(id == nil) { preparing = nil }
+                    withAnimation(Theme.snappy) { proxy.scrollTo(id) }
+                }
             }
             .focusable()
             .focused($listFocused)
             .focusEffectDisabled()
             .onMoveCommand { direction in
-                guard let i = entries.firstIndex(where: { $0.id == model.selection }) else { return }
+                let shown = listed
+                guard let i = shown.firstIndex(where: { $0.id == model.selection }) else { return }
                 let next = direction == .up ? i - 1 : direction == .down ? i + 1 : i
-                if entries.indices.contains(next) { select(entries[next]) }
+                if shown.indices.contains(next) { select(shown[next]) }
             }
             .onKeyPress(.return) { selected.map { beginRename($0) } != nil ? .handled : .ignored }
             .onDeleteCommand { if let entry = selected, !entry.isBusy { deleting = entry } }
@@ -86,13 +112,14 @@ struct MeetingsWindow: View {
                     Text("Your Meetings will appear here.").font(Theme.meta).foregroundStyle(Theme.ink3).padding(Theme.s5)
                 }
             }
+            RecentlyDeletedNote(store: model.store, version: entries.count) { refresh() }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("meetings.list")
     }
 
     private func row(_ entry: MeetingEntry, recent: Bool) -> some View {
-        MeetingRow(entry: entry, recent: recent, selected: entry.id == model.selection, focused: listFocused)
+        MeetingRow(entry: entry, recent: recent, selected: preparing == nil && entry.id == model.selection, focused: listFocused)
             .id(entry.id)
             .onTapGesture { select(entry) }
             .contextMenu { actions(entry) }
@@ -102,6 +129,7 @@ struct MeetingsWindow: View {
 
     private func select(_ entry: MeetingEntry) {
         listFocused = true
+        preparing = nil
         if renaming != entry.id { renaming = nil }
         withAnimation(Theme.snappy) { model.selection = entry.id }
     }
@@ -123,7 +151,9 @@ struct MeetingsWindow: View {
     // MARK: Detail
 
     @ViewBuilder private var detail: some View {
-        if entries.isEmpty {
+        if let preparing {
+            PrepDetail(event: preparing, store: model.store).id(preparing.id).transition(.opacity)
+        } else if entries.isEmpty {
             EmptyMeetings(hotkey: Hotkey.saved?.label, start: model.recorder == nil ? { model.start() } : nil)
         } else if let entry = selected {
             MeetingDetail(
@@ -152,10 +182,12 @@ struct MeetingsWindow: View {
         Button("Show in Finder") { file.map { NSWorkspace.shared.activateFileViewerSelecting([$0]) } }.disabled(file == nil)
         Button("Show Audio in Finder") { NSWorkspace.shared.activateFileViewerSelecting(audio) }.disabled(audio.isEmpty)
         Divider()
+        ShareMenuItems(file: file)
+        Divider()
         if case .needsAttention = entry.state { Button("Retry") { retry(entry) } }
         Button("Re-process") { perform { try model.reprocess(entry) } }.disabled(entry.folder == nil || audio.isEmpty || busy)
         Divider()
-        Button("Delete…", role: .destructive) { deleting = entry }.disabled(busy)
+        Button("Move to Trash…", role: .destructive) { deleting = entry }.disabled(busy)
     }
 
     private func beginRename(_ entry: MeetingEntry) {
@@ -166,7 +198,12 @@ struct MeetingsWindow: View {
 
     private func refresh() {
         let fresh = model.store.entries(notesFolder: notesFolder)
-        if fresh != entries { entries = fresh }
+        if fresh != entries {
+            entries = fresh
+            let index = PeopleIndex.build(fresh, voices: Array(VoiceBook.load().voices.keys))
+            if index != people { people = index }
+            if let person, !people.contains(where: { $0.name == person }) { self.person = nil }
+        }
         if model.selection == nil || selected == nil { model.selection = entries.first?.id }
     }
 
@@ -308,6 +345,11 @@ struct MeetingDetail<Actions: View>: View {
     @State private var query = ""
     @State private var showsSpeakers = false
     @State private var showsSpeakersFromToolbar = false
+    /// Lines chosen for removal; nil when not choosing.
+    @State private var chosenLines: Set<Int>?
+    @State private var confirmingRemoval = false
+    /// Shared-screen snapshots in the Meeting folder.
+    @State private var shots: [ScreenSnapshot] = []
     /// In a narrow window the two panes take turns.
     @State private var pane = Pane.transcript
     @FocusState private var titleFocused: Bool
@@ -324,6 +366,12 @@ struct MeetingDetail<Actions: View>: View {
                     banner.padding(.top, Theme.s5)
                     if let file, player.ready {
                         AudioBar(player: player, turns: file.turns, tints: file.tints).padding(.top, Theme.s4).transition(Theme.rise)
+                    }
+                    if !shots.isEmpty {
+                        ScreenStrip(shots: shots, time: player.ready ? player.time : nil) { shot in
+                            if player.ready { player.play(from: shot.time) } else { NSWorkspace.shared.open(shot.url) }
+                        }
+                        .padding(.top, Theme.s4).transition(.opacity)
                     }
                     if file != nil, !wide {
                         Picker("Show", selection: $pane) { ForEach(Pane.allCases, id: \.self) { Text($0.rawValue) } }
@@ -370,6 +418,7 @@ struct MeetingDetail<Actions: View>: View {
         .animation(Theme.gentle, value: player.ready)
         .task(id: "\(entry.id)|\(entry.meetingFile?.path ?? "")|\(fileVersion)") {
             file = entry.meetingFile.flatMap { try? String(contentsOf: $0, encoding: .utf8) }.map(LoadedMeeting.init)
+            shots = entry.folder?.screenSnapshots() ?? []
         }
         .onChange(of: renaming, initial: true) { _, on in
             guard on else { return }
@@ -384,23 +433,48 @@ struct MeetingDetail<Actions: View>: View {
         VStack(alignment: .leading, spacing: Theme.s2) {
             NotesPane(folder: entry.folder, notes: file.notes, editable: entry.state == .done && entry.folder != nil && !entry.isBusy)
                 .id(entry.id)
+            if entry.state == .done || entry.state == .interrupted {
+                AfterMeetingBar(file: entry.meetingFile, date: entry.date, duration: entry.duration,
+                                tasks: MeetingText.actionItems(in: file.notes).count)
+                    .padding(.leading, 5).padding(.top, Theme.s2)
+            }
         }
         .padding(.leading, Theme.s6 - 5).padding(.trailing, Theme.s5).padding(.bottom, Theme.s4)
     }
 
     private func transcript(_ file: LoadedMeeting) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline) {
-                eyebrow("Transcript")
-                Spacer()
-                Text("\(file.turns.count) lines").font(Theme.meta).monospacedDigit().foregroundStyle(Theme.ink3)
+            Group {
+                if let chosen = chosenLines {
+                    LineSelectionBar(count: chosen.count, remove: { confirmingRemoval = true }, done: { withAnimation(Theme.gentle) { chosenLines = nil } })
+                        .transition(.opacity)
+                } else {
+                    HStack(alignment: .firstTextBaseline) {
+                        eyebrow("Transcript")
+                        Spacer()
+                        Text("\(file.turns.count) lines").font(Theme.meta).monospacedDigit().foregroundStyle(Theme.ink3)
+                        if canRemoveLines, !file.turns.isEmpty {
+                            Button("Select") { withAnimation(Theme.gentle) { chosenLines = [] } }
+                                .buttonStyle(.plain).font(Theme.meta.weight(.medium)).foregroundStyle(Theme.accent)
+                                .help("Choose lines to remove from this Meeting")
+                        }
+                    }
+                }
             }
             .frame(maxWidth: Theme.measure).padding(.horizontal, Theme.s6)
+            .sheet(isPresented: $confirmingRemoval) {
+                RemoveLinesSheet(count: chosenLines?.count ?? 0, hasAudio: !entry.audioFiles.isEmpty) { silence in
+                    confirmingRemoval = false
+                    removeChosenLines(file, silence: silence)
+                } cancel: { confirmingRemoval = false }
+            }
             ScrollViewReader { proxy in
                 ScrollView {
                     TranscriptPane(turns: file.turns, tints: file.tints, query: searching ? query : "", menu: speakerMenu,
                                    current: player.current(in: file.turns),
-                                   play: player.ready ? { turn in player.play(from: turn.seconds) } : nil)
+                                   play: player.ready ? { turn in player.play(from: turn.seconds) } : nil,
+                                   selection: chosenLines == nil ? nil : Binding { chosenLines ?? [] } set: { chosenLines = $0 },
+                                   startSelecting: canRemoveLines ? { turn in withAnimation(Theme.gentle) { chosenLines = [turn.id] } } : nil)
                         .frame(maxWidth: Theme.measure, alignment: .leading)
                         .padding(.horizontal, Theme.s6).padding(.bottom, Theme.s8)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -453,6 +527,23 @@ struct MeetingDetail<Actions: View>: View {
                 Notifier.post("Couldn't relabel \(old)", error.localizedDescription)
             }
         }
+    }
+
+    private var canRemoveLines: Bool { entry.state == .done && entry.folder != nil && !entry.isBusy }
+
+    /// Takes the chosen lines out of the Meeting (and, with `silence`, out of its audio), then reloads it.
+    private func removeChosenLines(_ file: LoadedMeeting, silence: Bool) {
+        guard let folder = entry.folder, let chosen = chosenLines else { return }
+        let lines = file.turns.filter { chosen.contains($0.id) }.map { TranscriptLine(time: $0.time, speaker: $0.speaker, text: $0.text) }
+        player.stop()
+        do {
+            try Processing.removeLines(folder, lines, silenceAudio: silence)
+        } catch {
+            Notifier.post("Couldn't remove the lines", error.localizedDescription)
+        }
+        withAnimation(Theme.gentle) { chosenLines = nil }
+        fileVersion += 1
+        Task { await player.load(entry.folder) }
     }
 
     // MARK: Header

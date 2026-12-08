@@ -193,10 +193,14 @@ struct OnboardingView: View {
                     NSWorkspace.shared.open(TeamsRing.privacySettings)
                 }
                 RowDivider()
-                PermissionRow(index: 4, title: "Calendars", symbol: "calendar", detail: "Optional",
+                PermissionRow(index: 4, title: "Calendars", symbol: "calendar", detail: "Optional · Up next and meeting reminders",
                               allowed: model.calendarAllowed) {
                     if model.calendarDenied { NSWorkspace.shared.open(CalendarTitles.privacySettings) } else { model.setCalendarTitles(true) }
                 }
+                RowDivider()
+                PermissionRow(index: 5, title: "Notifications", symbol: "bell.badge.fill",
+                              detail: model.notifications == .denied ? "Off · you won't hear when a Meeting is ready" : nil,
+                              allowed: [.authorized, .provisional].contains(model.notifications), action: model.requestNotifications)
             }
             .staggered(2)
         }
@@ -245,6 +249,7 @@ struct OnboardingView: View {
             HStack(spacing: 8) {
                 SummaryChip(symbol: "mic.fill", text: "Microphone", on: model.mic == .authorized)
                 SummaryChip(symbol: "accessibility", text: "Teams", on: model.accessibility)
+                SummaryChip(symbol: "calendar", text: "Calendar", on: model.calendarAllowed)
                 SummaryChip(symbol: "sparkle", text: "Claude", on: model.inClaudeApp || model.inClaudeCode)
                 let terms = Vocabulary(model.vocabulary.components(separatedBy: "\n")).terms.count
                 SummaryChip(symbol: "character.book.closed.fill", text: terms == 0 ? "Vocabulary" : "\(terms) terms", on: terms > 0)
@@ -267,6 +272,9 @@ struct OnboardingView: View {
             .frame(maxWidth: 520)
             .padding(.top, 24)
             .staggered(4)
+            Label("Done opens a sample Meeting to look around. Move it to the Trash whenever you like.", systemImage: "sparkles.rectangle.stack")
+                .font(.callout).foregroundStyle(.secondary).padding(.top, 14)
+                .staggered(5)
             if let status = app.modelDownload {
                 Label(status, systemImage: status.hasSuffix("ready.") ? "checkmark.circle" : "arrow.down.circle")
                     .font(.callout).foregroundStyle(.secondary).padding(.top, 14)
@@ -695,7 +703,9 @@ final class OnboardingPanel {
     }
 
     func finish() {
+        let first = !AppModel.shared.onboarded
         AppModel.shared.onboarded = true
+        if first { openSample() }
         guard let window else { return }
         flow.leaving = true // content lifts away first
         NSAnimationContext.runAnimationGroup({ context in
@@ -708,6 +718,20 @@ final class OnboardingPanel {
                 self.window = nil
             }
         }
+    }
+}
+
+extension OnboardingPanel {
+    static let sampleShownKey = "v2.sampleMeetingShown"
+
+    /// The first time onboarding ends: a sample Meeting in the window (once ever, and only with no Meetings yet).
+    func openSample() {
+        let app = AppModel.shared
+        guard app.settings.defaults.object(forKey: Self.sampleShownKey) == nil, app.store.list().isEmpty else { return }
+        app.settings.defaults.set(Date(), forKey: Self.sampleShownKey)
+        guard let folder = try? SampleMeeting.install(in: app.store, notesFolder: app.settings.load().notesFolder) else { return }
+        app.selection = folder.id
+        AppActions.openMainWindow()
     }
 }
 

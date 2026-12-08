@@ -71,6 +71,8 @@ final class AppModel: ObservableObject {
             await processing.resumePending()
             refreshQueue()
         }
+        store.pruneStalePreps()
+        CallStartPrompt.shared.watchCalendar()
         watchCalls()
         watchSleep()
     }
@@ -141,7 +143,7 @@ final class AppModel: ObservableObject {
             // Recording started before joining: the recording is of this Call, and ends with it.
             if recorder != nil, recordingCall == nil { recordingCall = call }
             // One prompt per Call, and none while recording: a Call that was recorded, or answered, isn't asked again.
-            if recorder == nil, settings.load().askToRecordCalls { CallPrompt.post(call) }
+            if recorder == nil, settings.load().askToRecordCalls { CallStartPrompt.shared.ask(call) }
         case let .ended(call):
             calls.removeAll { $0 == call }
             CallPrompt.withdraw([call])
@@ -168,6 +170,7 @@ final class AppModel: ObservableObject {
             startLive()
             startDraft()
             startTitles()
+            if let recorder, let startedAt { ShareSnapshots.shared.start(recorder.folder, startedAt: startedAt) }
         } catch {
             Notifier.post("Couldn't start recording", error.localizedDescription)
         }
@@ -183,6 +186,7 @@ final class AppModel: ObservableObject {
         do { try recorder.stop() } catch { Notifier.post("The recording didn't close cleanly", error.localizedDescription) }
         LiveSession.shared.finish()
         nameFromCalendar(recorder.folder)
+        fillFromPrep(recorder.folder)
         enqueue(recorder.folder)
     }
 
@@ -266,6 +270,7 @@ final class AppModel: ObservableObject {
         muteTimer = nil
         signalTimer?.invalidate()
         signalTimer = nil
+        ShareSnapshots.shared.stop()
         mutedInCall = false
         teamsMute.reset()
         recordingTitle = nil
@@ -316,6 +321,15 @@ final class AppModel: ObservableObject {
         _ = try? folder.updateStatus { $0.title = title }
     }
 
+    /// The calendar event a recording was started for from its prompt, so its prep notes are found by id.
+    var recordingEventID: String?
+
+    /// Prep notes written in Up next for this event become the Meeting's notes (and title, if it has none).
+    private func fillFromPrep(_ folder: MeetingFolder) {
+        _ = try? store.applyPrep(to: folder, eventID: recordingEventID)
+        recordingEventID = nil
+    }
+
     /// Queues a Meeting (after Stop, Retry, re-process, import).
     func enqueue(_ folder: MeetingFolder) {
         Task {
@@ -358,6 +372,7 @@ final class AppModel: ObservableObject {
             Notifier.post("Recording stopped", reason)
             LiveSession.shared.finish()
             nameFromCalendar(folder)
+            fillFromPrep(folder)
             enqueue(folder)
         }
     }
