@@ -27,6 +27,8 @@ enum FeatureSnapshots {
             // The share section of the ⋯ menu, laid out as menu rows.
             ("share-menu", AnyView(VStack(alignment: .leading, spacing: 0) { ShareMenuItems(file: demoFile) }
                 .buttonStyle(QuietButtonStyle()).frame(width: 240))),
+            ("after-meeting", AnyView(AfterMeetingBar(file: demoFile, date: .now, duration: 1800, tasks: 2).frame(width: 420))),
+            ("after-meeting-narrow", AnyView(AfterMeetingBar(file: demoFile, date: .now, duration: 1800, tasks: 2).frame(width: 300))),
         ]
     }
 

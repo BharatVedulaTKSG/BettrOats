@@ -382,6 +382,11 @@ struct MeetingDetail<Actions: View>: View {
         VStack(alignment: .leading, spacing: Theme.s2) {
             NotesPane(folder: entry.folder, notes: file.notes, editable: entry.state == .done && entry.folder != nil && !entry.isBusy)
                 .id(entry.id)
+            if entry.state == .done || entry.state == .interrupted {
+                AfterMeetingBar(file: entry.meetingFile, date: entry.date, duration: entry.duration,
+                                tasks: MeetingText.actionItems(in: file.notes).count)
+                    .padding(.leading, 5).padding(.top, Theme.s2)
+            }
         }
         .padding(.leading, Theme.s6 - 5).padding(.trailing, Theme.s5).padding(.bottom, Theme.s4)
     }

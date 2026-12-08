@@ -90,3 +90,25 @@ import Testing
         #expect(email.body.hasSuffix("Best,\nSam"))
     }
 }
+
+@Suite struct CalendarEventTests {
+    let start = Date(timeIntervalSince1970: 1_800_000_000)
+
+    @Test func findsTheCallLinkOnAKnownHost() {
+        let text = "Agenda: https://example.com/doc\nJoin: https://teams.microsoft.com/l/meetup-join/abc and dial-in"
+        #expect(CalendarEvent.callLink(in: text)?.host == "teams.microsoft.com")
+        #expect(CalendarEvent.callLink(in: "Lunch at the usual place") == nil)
+        #expect(CalendarEvent.callLink(in: "https://us02web.zoom.us/j/123")?.host == "us02web.zoom.us")
+        #expect(CalendarEvent.callAppID(for: URL(string: "https://us02web.zoom.us/j/123")!) == "us.zoom.xos")
+        #expect(CalendarEvent.callAppID(for: URL(string: "https://meet.google.com/abc")!) == nil)
+    }
+
+    @Test func matchReturnsTheWholeEvent() {
+        let sync = CalendarEvent(title: "Weekly Product Sync", start: start, end: start + 1800, withOthers: true, id: "e1",
+                                 attendees: ["jane@example.com"])
+        let lunch = CalendarEvent(title: "Lunch", start: start, end: start + 3600, withOthers: false, id: "e2")
+        let found = CalendarEvent.match(for: DateInterval(start: start + 60, duration: 1500), in: [lunch, sync])
+        #expect(found?.id == "e1")
+        #expect(found?.attendees == ["jane@example.com"])
+    }
+}

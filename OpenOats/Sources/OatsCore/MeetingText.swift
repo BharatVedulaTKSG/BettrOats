@@ -54,11 +54,14 @@ public struct MeetingText: Sendable {
     }
 
     /// Unchecked tasks (`- [ ] …`, `* [ ] …`) in the notes, without the box.
-    public var actionItems: [String] {
+    public var actionItems: [String] { Self.actionItems(in: notes) }
+
+    /// Unchecked tasks in some notes.
+    public static func actionItems(in notes: String) -> [String] {
         notes.components(separatedBy: "\n").compactMap { line in
             let t = line.trimmingCharacters(in: .whitespaces)
             for box in ["- [ ] ", "* [ ] ", "+ [ ] "] where t.hasPrefix(box) {
-                let item = Self.plainInline(String(t.dropFirst(box.count))).trimmingCharacters(in: .whitespaces)
+                let item = plainInline(String(t.dropFirst(box.count))).trimmingCharacters(in: .whitespaces)
                 return item.isEmpty ? nil : item
             }
             return nil
