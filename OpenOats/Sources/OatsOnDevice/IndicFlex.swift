@@ -92,16 +92,23 @@ public final class IndicFlex: @unchecked Sendable {
             config.computeUnits = units
             return try await MLModel.load(contentsOf: compiled, configuration: config)
         }
-        // GPU by default: on the Neural Engine every new audio length recompiles the encoder (about a minute each, measured),
-        // on the GPU it loads in ~14 s once and reads 6–8 s of speech in about a second.
-        let encoderUnits: MLComputeUnits = switch ProcessInfo.processInfo.environment["OATS_INDIC_ENCODER"] {
-        case "ane": .cpuAndNeuralEngine
-        case "all": .all
-        default: .cpuAndGPU
+        // The CPU by default, for all three models. On the GPU, Core ML kept about 100 MB of GPU memory per call and
+        // never gave it back, whatever the input length (measured on macOS 27: 40 clips took a process from 2 GB to 6 GB,
+        // and a 70-minute recording's `oats draft` reached 9.9 GB). On the CPU the same 40 clips stay near 300 MB and
+        // run faster: 0.12 s per second of audio, against 0.19 s on the GPU. The Neural Engine recompiles the encoder for
+        // every new audio length (about a minute each). `OATS_INDIC_ENCODER` / `OATS_INDIC_REST` = cpu, gpu, ane or all
+        // pick where the encoder / the cross and decoder models run, to compare.
+        func units(_ variable: String) -> MLComputeUnits {
+            switch ProcessInfo.processInfo.environment[variable] {
+            case "ane": .cpuAndNeuralEngine
+            case "all": .all
+            case "gpu": .cpuAndGPU
+            default: .cpuOnly
+            }
         }
-        encoder = try await load("encoder", units: encoderUnits)
-        cross = try await load("cross", units: .cpuAndGPU)
-        decoder = try await load("decoder", units: .cpuAndGPU)
+        encoder = try await load("encoder", units: units("OATS_INDIC_ENCODER"))
+        cross = try await load("cross", units: units("OATS_INDIC_REST"))
+        decoder = try await load("decoder", units: units("OATS_INDIC_REST"))
         tokenizer = try JSONDecoder().decode(Tokenizer.self, from: Data(contentsOf: root.appendingPathComponent("native-assets/tokenizer.json")))
         let constants = try Data(contentsOf: root.appendingPathComponent("native-assets/frontend.bin"))
         guard constants.count == (400 + 128 * 257) * 4 else { throw IndicFlexError.assets }
@@ -197,7 +204,8 @@ public final class IndicFlex: @unchecked Sendable {
     private func encode(_ samples: [Float]) throws -> Acoustic {
         guard samples.count <= 30 * 16_000 else { throw IndicFlexError.tooLong }
         let (features, frames) = melFeatures(samples)
-        let out = try predict(encoder, ["features": floats(features, [1, 128, frames]), "mask": ints(Array(repeating: 1, count: frames), [1, frames])])
+        let input = padsInput ? Self.padded(features, frames: frames) : (features: features, mask: Array(repeating: 1, count: frames), frames: frames)
+        let out = try predict(encoder, ["features": floats(input.features, [1, 128, input.frames]), "mask": ints(input.mask, [1, input.frames])])
         guard let encoded = out.featureValue(for: "encoder")?.multiArrayValue,
               let lengths = out.featureValue(for: "lengths")?.multiArrayValue else { throw IndicFlexError.output("encoder") }
         let length = lengths[0].intValue, t = encoded.shape[1].intValue
@@ -257,6 +265,28 @@ public final class IndicFlex: @unchecked Sendable {
     }
 
     // MARK: Features
+
+    /// The encoder's input lengths in feature frames (10 ms each, plus one): 5, 10, 15, 20 and 30 s.
+    ///
+    /// Core ML keeps a prepared program for each input length it is given. Padding to these lengths, with the padding
+    /// masked, keeps that to five: on the CPU, 40 clips of 40 different lengths grew the process by 36 MB with them
+    /// and by 107 MB without, at the same speed.
+    static let frameBuckets = [5, 10, 15, 20, 30].map { $0 * 100 + 1 }
+
+    /// Tests only: false feeds the encoder each clip's own length, as before the buckets, for comparison.
+    var padsInput = true
+
+    /// `features` (128 bands of `frames`, band after band) padded with zeros, each band's normalised mean, to the
+    /// shortest bucket that holds them, and the encoder's mask: 1 for each real frame, 0 for padding.
+    static func padded(_ features: [Float], frames: Int, bands: Int = 128) -> (features: [Float], mask: [Int], frames: Int) {
+        let target = frameBuckets.first { $0 >= frames } ?? frames
+        guard target > frames else { return (features, Array(repeating: 1, count: frames), frames) }
+        var out = [Float](repeating: 0, count: bands * target)
+        for band in 0..<bands {
+            out.replaceSubrange(band * target..<band * target + frames, with: features[band * frames..<(band + 1) * frames])
+        }
+        return (out, Array(repeating: 1, count: frames) + Array(repeating: 0, count: target - frames), target)
+    }
 
     /// The model's log-mel features: pre-emphasis 0.97, a 400-sample window centred every 160 samples in a 512-point
     /// FFT (edges reflected), its 128 mel filters, log, then each band normalised over the clip. Under 1 s is padded
