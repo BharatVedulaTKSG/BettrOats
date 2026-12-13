@@ -44,6 +44,9 @@ public struct Settings: Codable, Sendable, Equatable {
     /// While recording a Teams call, keep a picture of the call window whenever what it shows changes (a new slide).
     /// Off by default; needs Screen Recording.
     public var shareSnapshots = false
+    /// While recording, also film the Teams call window or the whole screen (`ScreenVideoSource`). Off by default;
+    /// needs Screen Recording.
+    public var screenVideo = ScreenVideoSource.off
 
     public init() {}
 
@@ -72,6 +75,7 @@ public struct Settings: Codable, Sendable, Equatable {
         teamsSpeakerNames = try c.decodeIfPresent(Bool.self, forKey: .teamsSpeakerNames) ?? true
         teamsSpeakingRing = try c.decodeIfPresent(Bool.self, forKey: .teamsSpeakingRing) ?? true
         shareSnapshots = try c.decodeIfPresent(Bool.self, forKey: .shareSnapshots) ?? false
+        screenVideo = (try? c.decodeIfPresent(ScreenVideoSource.self, forKey: .screenVideo)) ?? .off
     }
 
     /// The language a new Meeting is recorded in.

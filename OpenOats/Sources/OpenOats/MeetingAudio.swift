@@ -9,9 +9,11 @@ import SwiftUI
     @Published private(set) var playing = false
     @Published private(set) var time: TimeInterval = 0
     @Published private(set) var duration: TimeInterval = 0
+    /// The screen video's size when the Meeting has any (`ScreenVideo`); nil without.
+    @Published private(set) var videoSize: CGSize?
     @Published var rate: Float = 1 { didSet { if playing { player.rate = rate } } }
 
-    private let player = AVPlayer()
+    let player = AVPlayer()
     private var observer: Any?
     private var ended: NSObjectProtocol?
 
@@ -32,6 +34,25 @@ import SwiftUI
             try? track.insertTimeRange(CMTimeRange(start: .zero, duration: length), of: source, at: .zero)
         }
         guard !composition.tracks.isEmpty else { return }
+        // The screen video's stretches, each at the second of the recording it started at, on one video track. Gaps
+        // (no call window then) show nothing.
+        var size: CGSize?
+        let segments = folder.videoSegments()
+        if !segments.isEmpty, let video = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) {
+            let audioEnd = composition.duration
+            for segment in segments {
+                let asset = AVURLAsset(url: segment.url)
+                guard let source = try? await asset.loadTracks(withMediaType: .video).first,
+                      let length = try? await asset.load(.duration), length.seconds > 0 else { continue }
+                let at = CMTime(seconds: segment.start, preferredTimescale: 600)
+                guard at < audioEnd else { continue }
+                let fits = CMTimeMinimum(length, audioEnd - at)
+                try? video.insertTimeRange(CMTimeRange(start: .zero, duration: fits), of: source, at: at)
+                if size == nil, let natural = try? await source.load(.naturalSize) { size = natural }
+            }
+            if video.segments.isEmpty { composition.removeTrack(video) }
+        }
+        videoSize = size
         let item = AVPlayerItem(asset: composition)
         item.audioTimePitchAlgorithm = .timeDomain // speech stays natural at 1.5× and 2×
         player.replaceCurrentItem(with: item)
@@ -74,12 +95,47 @@ import SwiftUI
         observer = nil
         ended = nil
         player.replaceCurrentItem(with: nil)
+        videoSize = nil
     }
 
     /// The line being heard: the last one that started at or before now.
     func current(in turns: [TranscriptTurn]) -> Int? {
         guard ready, time > 0 || playing else { return nil }
         return turns.last { $0.seconds <= time + 0.05 }?.id
+    }
+}
+
+/// The screen video, playing with the call (it's part of the same player): click to play or pause.
+struct ScreenVideoView: View {
+    @ObservedObject var player: MeetingPlayer
+    let size: CGSize
+
+    var body: some View {
+        PlayerLayerView(player: player.player)
+            .aspectRatio(size.width / max(size.height, 1), contentMode: .fit)
+            .frame(maxWidth: .infinity, maxHeight: 420)
+            .background(Color.black.opacity(0.85))
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.line))
+            .contentShape(Rectangle())
+            .onTapGesture { player.toggle() }
+            .help(player.playing ? "Pause" : "Play the call")
+            .accessibilityElement()
+            .accessibilityLabel("Screen video")
+            .accessibilityAddTraits(.startsMediaSession)
+    }
+
+    private struct PlayerLayerView: NSViewRepresentable {
+        let player: AVPlayer
+        func makeNSView(context: Context) -> NSView {
+            let view = NSView()
+            view.wantsLayer = true
+            let layer = AVPlayerLayer(player: player)
+            layer.videoGravity = .resizeAspect
+            view.layer = layer
+            return view
+        }
+        func updateNSView(_ view: NSView, context: Context) { (view.layer as? AVPlayerLayer)?.player = player }
     }
 }
 

@@ -178,6 +178,7 @@ final class AppModel: ObservableObject {
             CallPrompt.withdraw(calls)
             startLive()
             startDraft()
+            if let recorder, let startedAt { ScreenVideo.shared.start(recorder.folder, startedAt: startedAt) }
             // A Self-recording is no Call's: it doesn't stop with one, and reads nothing from Teams or the screen.
             guard !selfRecording else { return }
             // A Call already on: this recording is of it, so it stops when the Call ends (record(_:) may name another).
@@ -197,6 +198,7 @@ final class AppModel: ObservableObject {
         recordingCall = nil
         let wasSelfRecording = selfRecording
         selfRecording = false
+        ScreenVideo.shared.stop()
         stopTitles()
         do { try recorder.stop() } catch { Notifier.post("The recording didn't close cleanly", error.localizedDescription) }
         LiveSession.shared.finish()

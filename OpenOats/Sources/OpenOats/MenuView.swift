@@ -52,7 +52,7 @@ struct MenuView: View {
             let title = model.selfRecording ? "Self-recording"
                 : model.recordingTitle ?? model.calls.last.map { "\($0.name) Call" } ?? "Untitled Meeting"
             state.recording = .init(title: title, startedAt: startedAt, muted: model.mutedInCall, lowDisk: model.lowDiskSpace,
-                                    selfRecording: model.selfRecording, level: { recorder.levels[$0] ?? 0 })
+                                    selfRecording: model.selfRecording, filming: ScreenVideo.shared.filming, level: { recorder.levels[$0] ?? 0 })
         }
         state.queue = model.queue.map { .init(id: $0.id, label: $0.label, active: $0.id == model.processingID) }
         state.attention = entries.filter(\.needsAttention)
@@ -119,6 +119,8 @@ struct MenuPanel: View {
             var lowDisk: Int64?
             /// Your microphone only: one meter, no Call.
             var selfRecording = false
+            /// What screen video is being filmed right now, if any.
+            var filming: ScreenVideoSource?
             var level: (Track) -> Float
         }
         struct Queued: Identifiable, Equatable {
@@ -291,6 +293,13 @@ struct MenuPanel: View {
                 HStack(spacing: 6) {
                     PulsingDot(running: visible)
                     Text("Recording").font(Theme.eyebrow).foregroundStyle(Theme.recording)
+                    if let filming = recording.filming {
+                        Label(filming == .wholeScreen ? "Screen" : "Call window", systemImage: "video.fill")
+                            .font(Theme.meta).foregroundStyle(.secondary).labelStyle(.titleAndIcon)
+                            .help(filming == .wholeScreen ? "Filming your whole screen (BettrOats' own windows left out)." : "Filming the Teams call window.")
+                            .accessibilityLabel(filming == .wholeScreen ? "Filming your whole screen" : "Filming the call window")
+                            .transition(.opacity)
+                    }
                     Spacer(minLength: Theme.s2)
                     if let key = recording.selfRecording ? state.selfHotkey : state.hotkey { Text(key).font(Theme.meta).foregroundStyle(.tertiary).accessibilityHidden(true) }
                 }

@@ -390,6 +390,9 @@ struct MeetingDetail<Actions: View>: View {
                     header
                     if showsCalendarTip { calendarTip.padding(.top, Theme.s4).transition(.opacity) }
                     banner.padding(.top, Theme.s5)
+                    if file != nil, player.ready, let size = player.videoSize {
+                        ScreenVideoView(player: player, size: size).padding(.top, Theme.s4).transition(.opacity)
+                    }
                     if let file, player.ready {
                         AudioBar(player: player, turns: file.turns, tints: file.tints).padding(.top, Theme.s4).transition(Theme.rise)
                     }

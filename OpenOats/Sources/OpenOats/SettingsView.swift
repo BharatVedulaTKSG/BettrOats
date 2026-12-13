@@ -92,6 +92,14 @@ struct GeneralTab: View {
                     .help("While recording a Teams call, saves a picture of the call window each time it changes (a new slide), shown with the Meeting. Only the call window, never your screen.")
                     .accessibilityIdentifier("settings.shareSnapshots")
                     .onChange(of: model.settings.shareSnapshots) { _, on in if on, !TeamsRing.allowed { TeamsRing.requestAccess() } }
+                Picker("Screen video", selection: $model.settings.screenVideo) {
+                    Text("Off").tag(ScreenVideoSource.off)
+                    Text("Teams call window").tag(ScreenVideoSource.callWindow)
+                    Text("Whole screen").tag(ScreenVideoSource.wholeScreen)
+                }
+                .help("While recording, also films the Teams call window or your whole screen (BettrOats' own windows left out), to play back with the call. Low frame rate, and nothing is captured while the picture stays the same.")
+                .accessibilityIdentifier("settings.screenVideo")
+                .onChange(of: model.settings.screenVideo) { _, source in if source != .off, !TeamsRing.allowed { TeamsRing.requestAccess() } }
             }
             Section("Microphone") {
                 Toggle("Remove echo", isOn: $model.settings.echoCancellation)
@@ -160,13 +168,13 @@ struct PermissionsSection: View {
         Section {
             row("Microphone", "mic", allowed: model.mic == .authorized, url: SettingsModel.microphoneSettings,
                 why: "To record you.", ask: model.mic == .notDetermined)
-            if s.titleFromTeams || s.followTeamsMute || s.separateSpeakers && s.teamsSpeakerNames || s.shareSnapshots {
+            if s.titleFromTeams || s.followTeamsMute || s.separateSpeakers && s.teamsSpeakerNames || s.shareSnapshots || s.screenVideo == .callWindow {
                 row("Accessibility", "accessibility", allowed: model.accessibility, url: TeamsWindows.privacySettings,
                     why: "To read Teams' window titles, mute button and participants.")
             }
-            if s.separateSpeakers && s.teamsSpeakerNames && s.teamsSpeakingRing || s.shareSnapshots {
+            if s.separateSpeakers && s.teamsSpeakerNames && s.teamsSpeakingRing || s.shareSnapshots || s.screenVideo != .off {
                 row("Screen Recording", "rectangle.dashed.badge.record", allowed: model.screenRecording, url: TeamsRing.privacySettings,
-                    why: "To see Teams' speaking ring and keep shared-screen snapshots. Takes effect after BettrOats restarts.")
+                    why: "To see Teams' speaking ring, keep shared-screen snapshots and record screen video. Takes effect after BettrOats restarts.")
             }
             if model.calendarAllowed || model.calendarDenied {
                 row("Calendars", "calendar", allowed: model.calendarAllowed, url: CalendarTitles.privacySettings,

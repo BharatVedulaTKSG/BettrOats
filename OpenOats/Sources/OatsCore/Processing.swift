@@ -536,7 +536,9 @@ public enum Processing {
     }
 
     /// Compresses every track to `<role>.m4a` (or deletes them). Only called once the Meeting file exists.
+    /// "Delete audio after transcribing" deletes the screen video with it: what was said and shown goes together.
     static func finishAudio(_ folder: MeetingFolder, keep: Bool) throws {
+        if !keep { try? FileManager.default.removeItem(at: folder.videoFolder) }
         for track in Track.allCases {
             for file in folder.trackFiles(track) where !keep || file.pathExtension != "m4a" {
                 if keep { try TrackAudio.compress(file, to: folder.url.appendingPathComponent("\(track.rawValue).m4a")) }
