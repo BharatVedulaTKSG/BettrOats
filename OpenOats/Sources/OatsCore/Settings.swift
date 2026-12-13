@@ -187,6 +187,12 @@ public struct SettingsStore: @unchecked Sendable {
         return options
     }
 
+    /// The address and model a Notes config resolves to (its own, else its Preset's).
+    public func resolved(_ config: NotesConfig) -> (address: String?, model: String?) {
+        let preset = Preset<NotesBackendType>.all.first { $0.name == config.preset && $0.type == config.type }
+        return (config.address ?? preset?.address, config.model.flatMap { $0.isEmpty ? nil : $0 } ?? preset?.model)
+    }
+
     func setup<K>(_ config: BackendConfig<K>, _ presets: [Preset<K>]) -> BackendSetup<K> {
         let preset = presets.first { $0.name == config.preset && $0.type == config.type }
         let address = config.address ?? preset?.address

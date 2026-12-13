@@ -198,7 +198,7 @@ import Testing
             _ = try await ModelCatalog.fetch(.anthropic, address: "https://\(stub.host)", key: "sk-ant-bad", session: stub.session)
             Issue.record("expected a failure")
         } catch {
-            #expect(ServiceProblem.explain(error, service: "Anthropic", model: nil).hasPrefix("Anthropic didn't accept this key"))
+            #expect(ServiceProblem.explain(error, service: "Anthropic", model: nil).hasPrefix("Anthropic didn\u{2019}t accept this key"))
         }
     }
 

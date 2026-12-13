@@ -31,6 +31,7 @@ enum Snapshots {
             return
         }
         if ProcessInfo.processInfo.environment["BETTROATS_SNAPSHOTS_ONLY"] == "features" { return await FeatureSnapshots.run(into: folder) }
+        if ProcessInfo.processInfo.environment["BETTROATS_SNAPSHOTS_ONLY"] == "notes" { return await NotesSettingsSnapshots.run(into: folder) }
         // `BETTROATS_SNAPSHOTS_ONLY=about`: About and each page of What's New, drawn offscreen.
         if ProcessInfo.processInfo.environment["BETTROATS_SNAPSHOTS_ONLY"] == "about" {
             let about = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 520, height: 1400), styleMask: [.titled], backing: .buffered, defer: false)

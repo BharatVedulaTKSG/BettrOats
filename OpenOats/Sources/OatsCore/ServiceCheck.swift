@@ -37,6 +37,12 @@ public struct TestReport: Sendable, Equatable {
     public var seconds: Double
     public var usage: TokenUsage?
 
+    public init(model: String, seconds: Double, usage: TokenUsage?) {
+        self.model = model
+        self.seconds = seconds
+        self.usage = usage
+    }
+
     /// "claude-sonnet-5-5 answered in 1.2 s · 14 tokens in, 3 out".
     public var summary: String {
         var s = "\(model) answered in \(String(format: "%.1f", seconds)) s"
@@ -194,7 +200,7 @@ public enum ServiceProblem {
         if let cloud = error as? CloudError {
             switch cloud {
             case .invalidKey:
-                return "\(service) didn't accept this key. It may have been revoked, belong to another service, or be missing a few characters. Paste it again."
+                return "\(service) didn\u{2019}t accept this key. It may have been revoked, belong to another service, or be missing a few characters. Paste it again."
             case .http(_, let status, let message):
                 let m = (message ?? "").lowercased()
                 if m.contains("credit balance") || m.contains("billing") || m.contains("insufficient_quota") || m.contains("quota") {
@@ -208,9 +214,9 @@ public enum ServiceProblem {
                 if status == 413 { return "The request was too large for \(service)." }
                 return "\(service) refused the request (HTTP \(status))" + (message.map { ": \($0)" } ?? ".")
             case .badResponse:
-                return "\(service) answered with something BettrOats couldn't read. Check the address."
+                return "\(service) answered with something BettrOats couldn\u{2019}t read. Check the address."
             case .badAddress(let address):
-                return "\u{201C}\(address)\u{201D} isn't a web address. It should start with https://"
+                return "\u{201C}\(address)\u{201D} isn\u{2019}t a web address. It should start with https://"
             case .failed:
                 return cloud.localizedDescription
             }
@@ -218,7 +224,7 @@ public enum ServiceProblem {
         if let url = error as? URLError {
             switch url.code {
             case .notConnectedToInternet, .networkConnectionLost, .dataNotAllowed: return "This Mac is offline. Connect to the internet and try again."
-            case .timedOut: return "\(service) didn't answer in time. Try again, or check the address."
+            case .timedOut: return "\(service) didn\u{2019}t answer in time. Try again, or check the address."
             case .cannotFindHost, .dnsLookupFailed: return "Can't find \(url.failingURL?.host() ?? "the server"). Check the address."
             case .cannotConnectToHost: return "Nothing is answering at \(url.failingURL?.host() ?? "that address"). Is the server running?"
             case .secureConnectionFailed, .serverCertificateUntrusted: return "The secure connection to \(service) failed."
@@ -238,6 +244,11 @@ public enum AnthropicOrgUsage {
         public var cost: Double
         public var tokens: Int
         public var id: String { model }
+        public init(model: String, cost: Double, tokens: Int) {
+            self.model = model
+            self.cost = cost
+            self.tokens = tokens
+        }
     }
 
     public struct Report: Sendable, Equatable {
@@ -245,6 +256,11 @@ public enum AnthropicOrgUsage {
         public var rows: [Row]
         /// Where complete data ends (Anthropic's data lands within about 4 hours, up to 24).
         public var refreshed: Date?
+        public init(start: Date, rows: [Row], refreshed: Date?) {
+            self.start = start
+            self.rows = rows
+            self.refreshed = refreshed
+        }
         public var cost: Double { rows.reduce(0) { $0 + $1.cost } }
         public var tokens: Int { rows.reduce(0) { $0 + $1.tokens } }
     }
