@@ -1,0 +1,9 @@
+# recorded: 2026-12-10T08:15:00
+[00:00:01] You: Okay, quick brain dump before the day starts.
+[00:00:05] You: The onboarding flow is too long. Five screens. I think we can get it to two if we move the permissions to when they're actually needed.
+[00:00:15] You: Idea, a sample meeting at the end of setup so people see what a finished one looks like. Maybe with fake names.
+[00:00:24] You: Todo, reply to Alex Morgan about the pricing page, I promised that by Friday.
+[00:00:31] You: Todo, book the dentist. Not work, but don't forget.
+[00:00:36] You: Another thought, the weekly email could include the action items from last week that are still open. That'd be useful. Not sure people want more email though.
+[00:00:47] You: And I should look at why the export is slow, Marcus said background job but I wonder if it's just the query.
+[00:00:55] You: Okay that's it.

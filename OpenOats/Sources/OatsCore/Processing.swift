@@ -156,7 +156,9 @@ public enum Processing {
                 if let backend = options.notes {
                     do {
                         let notes = try await UsageLedger.$current.withValue(options.usageLedger) {
-                            try await UsageLedger.$meeting.withValue(folder.id) { try await options.notesStep(turns, backend) }
+                            try await UsageLedger.$meeting.withValue(folder.id) {
+                                try await NotesWriter.$recordedAt.withValue(status.startedAt) { try await options.notesStep(turns, backend) }
+                            }
                         }
                         try folder.writeCheckpoint("notes", notes)
                         name = backend.name
