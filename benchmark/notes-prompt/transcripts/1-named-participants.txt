@@ -1,0 +1,15 @@
+# recorded: 2026-12-07T10:00:00
+[00:00:04] You: Morning both. Shall we start with the release?
+[00:00:09] Jane Cooper: Sure. The Keycloak upgrade is done and the login flow passed QA yesterday.
+[00:00:17] Marcus Lee: One thing left on my side, the export still times out for big workspaces, anything over about fifty thousand rows.
+[00:00:26] Marcus Lee: I'll move it to a background job, that should do it.
+[00:00:31] You: Great. Can we still ship on Thursday?
+[00:00:35] Jane Cooper: If the export fix lands by Wednesday, yes. Otherwise I'd rather slip a week than ship it broken.
+[00:00:44] You: Agreed. Thursday if the fix is in by Wednesday, otherwise the week after.
+[00:00:50] Marcus Lee: Will do. I'll ping you when it's up for review.
+[00:00:55] Jane Cooper: Also, do we tell the beta customers about the new login screen before or after?
+[00:01:01] You: Good question. I don't know yet, let me check with support.
+[00:01:06] Jane Cooper: And someone should update the help article for the login page.
+[00:01:10] Marcus Lee: Yeah, we should probably do that at some point.
+[00:01:14] You: I'll write the release note myself by Wednesday evening.
+[00:01:19] Jane Cooper: Perfect. That's it from me.

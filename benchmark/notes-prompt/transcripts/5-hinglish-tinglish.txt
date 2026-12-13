@@ -1,0 +1,12 @@
+# recorded: 2026-12-08T11:00:00
+[00:00:03] You: Okay team, quick standup. Alex, release ka kya status hai?
+[00:00:08] Alex Morgan: Haan, staging pe deploy ho gaya hai, but login page pe ek bug hai, mobile pe button overlap ho raha hai.
+[00:00:16] You: Kab tak fix ho jayega?
+[00:00:19] Alex Morgan: Kal shaam tak, I'll push the fix tomorrow evening.
+[00:00:24] Speaker 1: Ee week lo release cheyyali ante QA inka complete kaaledu. Regression tests ki rendu rojulu kavali.
+[00:00:33] You: Okay so QA needs two more days. Then release Friday ko karte hain, not Thursday.
+[00:00:39] Speaker 1: Friday ok. Nenu regression suite Thursday lopala finish chestanu.
+[00:00:45] Alex Morgan: Aur documentation? Kisi ne update kiya?
+[00:00:49] You: Nahi abhi tak. Main dekh leta hoon, I'll update the docs before Friday.
+[00:00:55] Speaker 1: Customers ki email ela pampali, adi decide cheyyaledu.
+[00:01:00] You: Haan, woh pending hai. Let's figure that out next standup.

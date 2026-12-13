@@ -41,7 +41,7 @@ let settings = SettingsStore(secrets: appChild
     ? PassedSecrets(keys: (try? JSONDecoder().decode([String: String].self, from: FileHandle.standardInput.readDataToEndOfFile())) ?? [:])
     : Keychain(), makers: .withOnDevice { p in
     FileHandle.standardError.write(Data(String(format: "\rDownloading the transcription model… %3.0f%%", p * 100).utf8))
-})
+}, usageLedger: UsageLedger())
 
 nonisolated func exitNow() { exit(1) }
 

@@ -14,7 +14,7 @@ final class AppModel: ObservableObject {
     /// `OATS_MEETINGS_DIR` overrides the root (tests); the `oats` child inherits it.
     let store = ProcessInfo.processInfo.environment["OATS_MEETINGS_DIR"].map { MeetingStore(root: URL(fileURLWithPath: $0)) }
         ?? MeetingStore()
-    let settings = SettingsStore()
+    let settings = SettingsStore(usageLedger: UsageLedger())
     @Published private(set) var recorder: Recorder?
     @Published private(set) var startedAt: Date?
     /// The recording is a Self-recording: your microphone only, not tied to a Call.

@@ -124,9 +124,13 @@ public struct SettingsStore: @unchecked Sendable {
     public let defaults: UserDefaults
     public let secrets: any SecretStore
     public let makers: BackendMakers
+    /// Where the Notes requests of `processingOptions()` are counted; nil counts nothing (tests).
+    public let usageLedger: UsageLedger?
 
     /// `OATS_DEFAULTS_SUITE` (UI tests, manual runs) keeps the app and its `oats` child off the real settings domain.
-    public init(defaults: UserDefaults? = nil, secrets: any SecretStore = Keychain(), makers: BackendMakers = .builtIn) {
+    public init(defaults: UserDefaults? = nil, secrets: any SecretStore = Keychain(), makers: BackendMakers = .builtIn,
+                usageLedger: UsageLedger? = nil) {
+        self.usageLedger = usageLedger
         self.defaults = defaults ?? ProcessInfo.processInfo.environment["OATS_DEFAULTS_SUITE"].flatMap(UserDefaults.init(suiteName:))
             ?? (Bundle.main.bundleIdentifier == Self.domain ? .standard : UserDefaults(suiteName: Self.domain)!)
         self.secrets = secrets
@@ -148,6 +152,13 @@ public struct SettingsStore: @unchecked Sendable {
 
     public func apiKey<K>(for config: BackendConfig<K>) -> String? { secrets.secret(Self.keyAccount(for: config)) }
     public func setAPIKey<K>(_ key: String?, for config: BackendConfig<K>) { secrets.setSecret(key, Self.keyAccount(for: config)) }
+
+    /// The Anthropic Admin key (`sk-ant-admin…`), which only reads the organisation's usage and cost.
+    public static let adminKeyAccount = "v2.anthropic.admin"
+    public var adminKey: String? {
+        get { secrets.secret(Self.adminKeyAccount) }
+        nonmutating set { secrets.setSecret(newValue, Self.adminKeyAccount) }
+    }
 
     public func transcriptionBackend(_ config: TranscriptionConfig) -> any TranscriptionBackend {
         makers.transcription[config.type]?(setup(config, Preset.all)) ?? UnavailableBackend(name: config.type.rawValue)
@@ -176,7 +187,14 @@ public struct SettingsStore: @unchecked Sendable {
         )
         options.vocabulary = Vocabulary(s.vocabulary)
         options.autoVocabulary = s.autoVocabulary
+        options.usageLedger = usageLedger
         return options
+    }
+
+    /// The address and model a Notes config resolves to (its own, else its Preset's).
+    public func resolved(_ config: NotesConfig) -> (address: String?, model: String?) {
+        let preset = Preset<NotesBackendType>.all.first { $0.name == config.preset && $0.type == config.type }
+        return (config.address ?? preset?.address, config.model.flatMap { $0.isEmpty ? nil : $0 } ?? preset?.model)
     }
 
     func setup<K>(_ config: BackendConfig<K>, _ presets: [Preset<K>]) -> BackendSetup<K> {

@@ -33,8 +33,11 @@ public struct GeminiNotes: NotesBackend {
         request.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
+        let start = Date()
         let data = try await client.send(request)
         let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        UsageLedger.record(service: "gemini", model: json?["modelVersion"] as? String ?? model, usage: TokenUsage(gemini: json),
+                           seconds: Date().timeIntervalSince(start))
         guard let candidate = (json?["candidates"] as? [[String: Any]])?.first,
               let parts = (candidate["content"] as? [String: Any])?["parts"] as? [[String: Any]]
         else { throw CloudError.badResponse(backend: client.backend) } // e.g. a blocked prompt

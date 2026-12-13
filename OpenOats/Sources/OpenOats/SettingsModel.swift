@@ -15,7 +15,11 @@ final class SettingsModel: ObservableObject {
         didSet {
             guard settings != oldValue else { return }
             store.save(settings)
-            if settings.notes != oldValue.notes { notesTest = nil }
+            if settings.notes != oldValue.notes {
+                notesTest = nil
+                if settings.notes.type != oldValue.notes.type || settings.notes.preset != oldValue.notes.preset
+                    || settings.notes.address != oldValue.notes.address { checkKeyIfNeeded(.notes) }
+            }
             if settings.transcription != oldValue.transcription { transcriptionTest = nil }
             if settings.askToRecordCalls != oldValue.askToRecordCalls { AppModel.shared.watchCalls() }
             if settings.liveTranscript != oldValue.liveTranscript { AppModel.shared.liveTranscriptChanged(settings.liveTranscript) }
@@ -27,7 +31,16 @@ final class SettingsModel: ObservableObject {
     @Published private(set) var recordingHotkeyRole: Hotkey.Role?
     var recordingHotkey: Bool { recordingHotkeyRole == .record }
     @Published var vocabulary: String { didSet { settings.vocabulary = vocabulary.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty } } }
-    @Published private(set) var notesTest: String?
+    @Published var notesTest: TestState?
+    // Notes service: saved keys (read once per account), what checking each found, paste notices, usage.
+    @Published var keyCache: [String: String] = [:]
+    var keyCacheRead: Set<String> = []
+    @Published var keyChecks: [String: KeyCheckState] = [:]
+    @Published var keyNotices: [KeySlot: KeyNotice] = [:]
+    @Published var typingKey: KeySlot?
+    @Published var usage = UsageSummary([])
+    @Published var meetingTitles: [String: String] = [:]
+    @Published var orgUsage: OrgUsageState?
     @Published private(set) var transcriptionTest: String?
     @Published private(set) var mic = AVCaptureDevice.authorizationStatus(for: .audio)
     /// nil until asked; then "" (asked) or the reason capture couldn't start.
@@ -169,17 +182,20 @@ final class SettingsModel: ObservableObject {
         }
     }
 
-    func apiKey<K>(_ path: KeyPath<OatsCore.Settings, BackendConfig<K>>) -> Binding<String> {
-        Binding { self.store.apiKey(for: self.settings[keyPath: path]) ?? "" } set: {
-            self.objectWillChange.send()
-            self.store.setAPIKey($0, for: self.settings[keyPath: path])
-        }
-    }
-
+    /// One tiny request, timed; the answer or the problem in plain words. Counted in Usage as a test.
     func testNotes() {
-        notesTest = "Testing…"
-        let backend = store.notesBackend(settings.notes)
-        Task { notesTest = await Self.outcome { try await backend?.test() } }
+        guard let backend = store.notesBackend(settings.notes) else { return }
+        notesTest = .running
+        let service = keyServiceName(.notes), model = store.resolved(settings.notes).model, ledger = store.usageLedger
+        Task {
+            do {
+                let report = try await UsageLedger.$current.withValue(ledger) { try await backend.test() }
+                notesTest = .passed(report)
+            } catch {
+                notesTest = .failed(ServiceProblem.explain(error, service: service, model: model))
+            }
+            refreshUsage()
+        }
     }
 
     /// Sends 1 s of the test tone; any reply (even no text) proves the address, key and model.

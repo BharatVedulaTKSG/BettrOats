@@ -9,6 +9,12 @@ struct Release: Identifiable {
     var id: String { date }
 
     static let all: [Release] = [
+        Release(date: "2026-12-13", title: "Keys, usage and better notes", items: [
+            "Add an API key in one click: Paste Key reads it from the clipboard, works out which service it belongs to and checks it right away. A saved key shows as sk-ant-…abcd, with Replace, Copy and Remove.",
+            "Pick the notes model from the list your key can use, with Claude Opus 5.5 as the default. Test now says which model answered, how long it took and how many tokens it used, and explains any problem in plain words.",
+            "See what notes cost in Settings → Notes: tokens and an estimated cost for this month, the last 30 days and each Meeting. With an Anthropic Admin key you also see your organisation's real usage and cost.",
+            "Better notes: each action item and decision says when it was said, owners use the names from the call, and \"by Friday\" becomes a real due date. Self-recordings get an Ideas section, and very short or noisy calls get one honest line.",
+        ]),
         Release(date: "2026-12-08", title: "Before, during and after the call", items: [
             "Up next: your next meetings sit at the top of the sidebar, by day, with who's coming, the call app and a Join button as they start. Open one early to jot prep notes, and they become the Meeting's notes when you record it.",
             "A small glass card asks to record a minute before a calendar meeting with a call link, and when a call starts. Record, not now, or never for that app.",

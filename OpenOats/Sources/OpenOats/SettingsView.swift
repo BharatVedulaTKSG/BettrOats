@@ -208,9 +208,8 @@ struct TranscriptionTab: View {
                 title: "Service", offName: "On-device", presets: Preset<TranscriptionBackendType>.all,
                 footer: model.settings.transcription.type == .onDevice ? "Audio stays on this Mac." : "Audio is uploaded to this service.",
                 choice: model.choice(\.transcription, presets: Preset<TranscriptionBackendType>.all, off: .onDevice, custom: .openAIStyle),
-                config: $model.settings.transcription, key: model.apiKey(\.transcription), status: model.transcriptionTest,
-                test: model.testTranscription
-            )
+                config: $model.settings.transcription, status: model.transcriptionTest, test: model.testTranscription
+            ) { KeyRow(model: model, slot: .transcription) }
             .accessibilityIdentifier("settings.transcriptionBackend")
             if model.settings.transcription.type == .onDevice {
                 OnDeviceModelSection(model: model)
@@ -239,13 +238,9 @@ struct NotesTab: View {
 
     var body: some View {
         Form {
-            BackendSection(
-                title: "Service", offName: "None", presets: Preset<NotesBackendType>.all,
-                footer: on ? "The transcript is sent to this service." : "Meetings get a transcript only.",
-                choice: model.choice(\.notes, presets: Preset<NotesBackendType>.all, off: .none, custom: .openAICompatible),
-                config: $model.settings.notes, key: model.apiKey(\.notes), status: model.notesTest, test: model.testNotes
-            )
-            .accessibilityIdentifier("settings.notesBackend")
+            NotesServiceSection(model: model)
+                .accessibilityIdentifier("settings.notesBackend")
+            if on || model.usage.allTime.requests > 0 { UsageSection(model: model) }
             if on {
                 Section {
                     TextEditor(text: model.notesPrompt).font(.body.monospaced()).frame(minHeight: 160)
@@ -298,13 +293,13 @@ struct OnDeviceModelSection: View {
 }
 
 /// One backend slot: off, a Preset (address and model prefilled as placeholders), or a custom server.
-struct BackendSection<Kind: Codable & Sendable & Hashable>: View {
+struct BackendSection<Kind: Codable & Sendable & Hashable, KeyView: View>: View {
     let title: String, offName: String, presets: [Preset<Kind>], footer: String?
     @Binding var choice: String
     @Binding var config: BackendConfig<Kind>
-    @Binding var key: String
     let status: String?
     let test: () -> Void
+    @ViewBuilder let keyView: () -> KeyView
 
     var body: some View {
         Section {
@@ -317,7 +312,7 @@ struct BackendSection<Kind: Codable & Sendable & Hashable>: View {
                 let preset = presets.first { $0.name == choice }
                 TextField("Address", text: $config.address.orEmpty, prompt: Text(preset?.address ?? "http://localhost:8000/v1"))
                 TextField("Model", text: $config.model.orEmpty, prompt: Text(preset?.model ?? "Server default"))
-                if preset?.needsKey ?? true { KeyField(key: $key) }
+                if preset?.needsKey ?? true { keyView() }
                 HStack {
                     Button("Test", action: test)
                     if let status { Text(status).foregroundStyle(.secondary).lineLimit(2) }
@@ -326,30 +321,6 @@ struct BackendSection<Kind: Codable & Sendable & Hashable>: View {
         } header: { Text(title) } footer: {
             if let footer { Text(footer).foregroundStyle(.secondary) }
         }
-    }
-}
-
-/// The API key, saved on Return, on leaving the field or after a pause in typing, not per keystroke.
-struct KeyField: View {
-    @Binding var key: String
-    @State private var draft: String?
-    @FocusState private var focused: Bool
-
-    var body: some View {
-        SecureField("API key", text: Binding { draft ?? key } set: { draft = $0 })
-            .focused($focused)
-            .onSubmit(save)
-            .onChange(of: focused) { if !focused { save() } }
-            .task(id: draft) {
-                guard draft != nil, (try? await Task.sleep(for: .milliseconds(600))) != nil else { return }
-                save()
-            }
-            .onDisappear(perform: save)
-    }
-
-    private func save() {
-        if let draft, draft != key { key = draft }
-        draft = nil
     }
 }
 

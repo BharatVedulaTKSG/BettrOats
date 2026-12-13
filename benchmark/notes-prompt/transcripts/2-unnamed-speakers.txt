@@ -1,0 +1,15 @@
+# recorded: 2026-12-09T15:30:00
+[00:00:02] You: Thanks for making the time. So you're looking at the data export integration?
+[00:00:07] Speaker 1: Yes, right now we pull the CSV by hand every Monday and it's, honestly it's a pain.
+[00:00:14] Speaker 2: And the files are big. Like the last one was two gigs.
+[00:00:19] You: Okay. We have a web hook option, so every time an order closes you'd get it pushed.
+[00:00:25] Speaker 1: Web hook would be great. Does it retry if our end is down?
+[00:00:30] You: It retries for twenty four hours with back off.
+[00:00:34] Speaker 2: What about the sales force sink, you mentioned that last time?
+[00:00:39] You: That's on the road map but I can't promise a date.
+[00:00:44] Speaker 1: Fine. Can you send us the API docs and a test key?
+[00:00:48] You: Yes, I'll send both today.
+[00:00:51] Speaker 2: And we need to check with security whether web hooks are allowed through our firewall. I'll ask them this week.
+[00:00:58] Speaker 1: Then let's do a follow up call next Tuesday.
+[00:01:02] You: Tuesday works. Uh, ten a m?
+[00:01:05] Speaker 1: Ten is good.

@@ -89,18 +89,22 @@ let isVocabularyRequest: @Sendable (String) -> Bool = { $0.contains("JSON array"
         _ = try await run(basicTracks, notes)
         #expect(notes.requests.count == 1)
         #expect(notes.requests[0].system.hasPrefix(NotesWriter.defaultPrompt))
-        let sections = notes.requests[0].system.components(separatedBy: "\n").filter { $0.hasPrefix("## ") }
-        #expect(sections == ["## Summary", "## Decisions", "## Action Items", "## Open Questions"])
+        // The Meeting file spec's order (Summary, Action Items, Decisions, then custom sections) and its task format.
+        let prompt = NotesWriter.defaultPrompt
+        let order = ["`## Summary`:", "`## Action Items`:", "`## Decisions`:", "`## Ideas`:", "`## Open Questions`:"].map { prompt.range(of: $0)?.lowerBound }
+        #expect(order.allSatisfy { $0 != nil })
+        #expect(order.compactMap { $0 } == order.compactMap { $0 }.sorted())
+        #expect(prompt.contains("`- [ ] Task starting with a verb (HH:MM:SS) [owner:: Label] [due:: YYYY-MM-DD]`"))
     }
 
     @Test func summarisesLongTranscriptsInPiecesThenCombines() async throws {
         let lines = (0..<200).map { seg(Double($0 * 10), Double($0 * 10 + 5), "Line \($0) about the quarterly roadmap and hiring plan.") }
         let notes = ScriptedNotes(contextTokens: 3_000) { _, user in
-            user.hasPrefix("Here is part") ? "Title: Part\n\n## Summary\n\nPart notes." : "Title: Quarterly Planning\n\n## Summary\n\nCombined notes."
+            user.contains("Here is part") ? "Title: Part\n\n## Summary\n\nPart notes." : "Title: Quarterly Planning\n\n## Summary\n\nCombined notes."
         }
         let file = try await run([.mic: lines], notes)
 
-        let parts = notes.requests.filter { $0.user.hasPrefix("Here is part") }
+        let parts = notes.requests.filter { $0.user.contains("Here is part") }
         #expect(parts.count > 1)
         #expect(parts.allSatisfy { $0.user.count < 3_000 * 4 })
         for i in [0, 99, 199] { #expect(parts.contains { $0.user.contains("Line \(i) about") }) }
@@ -263,4 +267,15 @@ final class SetupLog: @unchecked Sendable {
     private var _setups: [BackendSetup<NotesBackendType>] = []
     var setups: [BackendSetup<NotesBackendType>] { lock.withLock { _setups } }
     func add(_ setup: BackendSetup<NotesBackendType>) { lock.withLock { _setups.append(setup) } }
+
+    @Test func requestsCarryTheRecordingDateForDueDates() async throws {
+        let notes = ScriptedNotes { _, _ in "Title: Sync\n\n## Summary\n\nShort." }
+        let when = try #require(ISO8601DateFormatter().date(from: "2026-12-11T10:00:00Z"))
+        _ = try await NotesWriter.$recordedAt.withValue(when) {
+            try await NotesWriter.step()([Turn(start: 1, speaker: "You", text: "Let's ship by Friday.")], notes)
+        }
+        #expect(notes.requests.last?.user.hasPrefix("Recorded on Friday 11 December 2026 at ") == true)
+        _ = try await NotesWriter.step()([Turn(start: 1, speaker: "You", text: "Hello.")], notes)
+        #expect(notes.requests.last?.user.hasPrefix("Here is the meeting transcript") == true)
+    }
 }

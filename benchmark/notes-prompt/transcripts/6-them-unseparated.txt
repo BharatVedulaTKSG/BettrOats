@@ -1,0 +1,9 @@
+# recorded: 2026-12-12T14:00:00
+[00:00:02] You: Hi, thanks for joining. I wanted to go over the contract renewal.
+[00:00:07] Them: Sure. We'd like to move to annual billing, and we need the invoice to show our new address.
+[00:00:15] You: That's fine. Annual gets you the ten percent discount.
+[00:00:20] Them: Great. Someone on our side will send the new address over.
+[00:00:25] Them: Also, can you do the renewal before the end of the month? Our budget closes then.
+[00:00:31] You: Yes, I'll send the renewal paperwork by the twentieth.
+[00:00:36] Them: And we wanted to ask about adding five more seats in Q1, maybe. We're not sure yet.
+[00:00:43] You: No problem, let me know when you decide.

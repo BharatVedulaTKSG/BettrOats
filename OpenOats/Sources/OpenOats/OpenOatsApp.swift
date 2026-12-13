@@ -14,7 +14,8 @@ struct OpenOatsApp: App {
     }
 
     var body: some Scene {
-        MenuBarExtra {
+        // The notes snapshots draw offscreen only; they leave the menu bar alone too.
+        MenuBarExtra(isInserted: .constant(ProcessInfo.processInfo.environment["BETTROATS_SNAPSHOTS_ONLY"] != "notes")) {
             MenuView(model: model)
         } label: {
             MenuBarLabel(recording: model.recorder != nil)

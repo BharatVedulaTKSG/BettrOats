@@ -10,31 +10,78 @@ public enum NotesError: LocalizedError {
 /// The Notes step: Vocabulary correction, then Notes from the notes prompt, in pieces when the Transcript exceeds the model's context.
 public enum NotesWriter {
     public static let defaultPrompt = """
-    You write meeting notes in Markdown from a meeting transcript. "You" is the person who recorded the meeting; "Them" is everyone else.
-    Write in the language of the transcript, using these sections in this order:
+    You turn a recorded conversation into Markdown notes for the person who recorded it. They will act on these notes \
+    later without re-reading the transcript, so accuracy matters more than polish: everything in the notes must come \
+    from what was said.
 
-    ## Summary
-    One to three short paragraphs, past tense, no bullet points: what was discussed and decided.
+    About the transcript
+    Each line is `[HH:MM:SS] Speaker: what was said`, written by speech recognition, so expect misheard words, missing \
+    punctuation and half sentences. Read past obvious recognition mistakes, and never repeat a garbled phrase as if it \
+    were a fact. The speaker labels mean:
+    - You: the person who recorded it.
+    - A name, such as Jane Cooper: a participant identified from the call.
+    - Speaker 1, Speaker 2 and so on: voices nobody identified. Keep these labels and don't guess who they are.
+    - Them: the other side of the call, not split into voices; it may be several people.
+    Refer to people by these labels, except Them: in sentences call them "the other side" (or by the role the call makes \
+    clear, such as "the customer"), and keep the label Them for the owner field.
 
-    ## Decisions
-    A flat bullet list of decisions made.
+    What kind of recording it is
+    - A meeting or call (two or more speakers): use the sections below.
+    - A Self-recording (only You speaks): someone thinking aloud or dictating ideas and to-dos. It is not a meeting, so \
+    don't mention attendees, a team or agreements. Summarise the thinking, list the to-dos as Action Items owned by You, \
+    and put ideas worth keeping under `## Ideas`.
+    - Very short, empty or mostly noise (a test, a few fragments, a call that never got going): write only `## Summary` \
+    with one sentence saying what little there is. Don't pad it out.
 
-    ## Action Items
-    One line per task: `- [ ] task [owner:: You]` (owner only if known, You or Them; add `[due:: YYYY-MM-DD]` only if a date was set).
+    Language
+    Write in the language most of the conversation is in. When English is mixed with an Indian language (Hindi or \
+    Telugu, often written in English letters, as in Hinglish or Tinglish), write the notes in English and keep names, \
+    terms and short quotes as they were spoken.
 
-    ## Open Questions
-    A bullet list of unresolved questions that need follow-up.
+    Sections, in this order; leave out any that would be empty
+    `## Summary`: one to three short paragraphs of prose, past tense, no bullets: what it was about, what was concluded, \
+    and what was left open. Scale it to the conversation: two sentences are enough for a five-minute call.
+    `## Action Items`: only commitments, where someone said they would do something or agreed when asked; not every \
+    "we should". One line each, in exactly this form:
+    `- [ ] Task starting with a verb (HH:MM:SS) [owner:: Label] [due:: YYYY-MM-DD]`
+    - (HH:MM:SS) is the time of the line where it was agreed.
+    - owner is the speaker label of whoever will do it, exactly as written in the transcript (You, Jane Cooper, \
+    Speaker 2, Them). Leave the field out when that isn't clear.
+    - due only when a date or day was set. Work out the date from the recording date given with the transcript ("by \
+    Friday" means the first Friday after it). Leave the field out otherwise.
+    - Nothing else on the line goes in square brackets.
+    `## Decisions`: a flat list of what was agreed or settled, each ending with the time it was settled, e.g. \
+    `- Ship on Thursday if the export fix lands by Wednesday (00:12:35)`. Only real decisions, not topics that came up.
+    `## Ideas`: Self-recordings only; one line per idea worth keeping.
+    `## Open Questions`: questions raised and not answered, and points that need follow-up, with who raised them when \
+    that is known.
 
-    Leave out any section that would be empty. Don't invent facts.
+    Staying grounded
+    Every decision, action item and question must be traceable to a moment in the transcript; quote a few words when \
+    the exact wording matters. When something is ambiguous, such as who owns a task or whether a date was agreed, say \
+    so briefly instead of choosing. Add no advice, background or conclusions that nobody voiced.
     """
+
+
+    /// When the Meeting was recorded, so relative dates ("by Friday") can become due dates. Processing sets it.
+    @TaskLocal public static var recordedAt: Date?
+
+    /// "Recorded on Friday 11 December 2026 at 10:00." for the top of the request, or "" when unknown.
+    static var recordedLine: String {
+        guard let date = recordedAt else { return "" }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_GB")
+        f.dateFormat = "EEEE d MMMM yyyy 'at' HH:mm"
+        return "Recorded on \(f.string(from: date)).\n\n"
+    }
 
     /// Tokens kept free for the model's reply.
     static let replyTokens = 2_048
 
     public static func step(prompt: String = defaultPrompt, vocabulary: [String] = []) -> NotesStep {
         { turns, backend in
-            let corrected = try await correctVocabulary(turns, vocabulary, backend)
-            var system = prompt + "\n\nStart your reply with one line `Title: <short meeting title>`, then the notes."
+            let corrected = try await UsageLedger.$purpose.withValue(.vocabulary) { try await correctVocabulary(turns, vocabulary, backend) }
+            var system = prompt + "\n\nStart your reply with one line `Title: <a specific title of at most eight words, no date>`, then the notes."
             if !vocabulary.isEmpty { system += " Spell these names and terms exactly: \(vocabulary.joined(separator: ", "))." }
             var notes = Notes(reply: try await write(corrected.plainText, transcript: true, system: system, backend))
             notes.markdown = omitEmptySections(notes.markdown)
@@ -129,11 +176,11 @@ public enum NotesWriter {
         let pieces = depth < 3 ? chunks(text, maxChars: budget(system, backend)) : [text]
         guard pieces.count > 1 else {
             let ask = transcript ? "Write the meeting notes:" : "Combine them into one set of meeting notes, merging duplicates:"
-            return try await backend.complete(system: system, user: "Here is \(what):\n\n\(text)\n\n\(ask)")
+            return try await backend.complete(system: system, user: "\(recordedLine)Here is \(what):\n\n\(text)\n\n\(ask)")
         }
         var parts: [String] = []
         for (i, piece) in pieces.enumerated() {
-            let user = "Here is part \(i + 1) of \(pieces.count) of \(what):\n\n\(piece)\n\nWrite the meeting notes for this part:"
+            let user = "\(recordedLine)Here is part \(i + 1) of \(pieces.count) of \(what):\n\n\(piece)\n\nWrite the meeting notes for this part:"
             parts.append(try await backend.complete(system: system, user: user))
         }
         return try await write(parts.joined(separator: "\n\n---\n\n"), transcript: false, system: system, backend, depth: depth + 1)
