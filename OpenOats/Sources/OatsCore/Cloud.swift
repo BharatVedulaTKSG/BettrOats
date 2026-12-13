@@ -31,14 +31,17 @@ public struct CloudClient: Sendable {
         self.session = session
     }
 
-    public func send(_ request: URLRequest) async throws -> Data {
+    public func send(_ request: URLRequest) async throws -> Data { try await sendWithResponse(request).0 }
+
+    /// `send`, also returning the successful response (for its headers).
+    public func sendWithResponse(_ request: URLRequest) async throws -> (Data, HTTPURLResponse?) {
         var delay = Duration.seconds(1)
         for attempt in 1... {
             let last = attempt >= attempts
             do {
                 let (data, response) = try await session.data(for: request)
                 let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-                if (200..<300).contains(status) { return data }
+                if (200..<300).contains(status) { return (data, response as? HTTPURLResponse) }
                 if status == 401 || status == 403 { throw CloudError.invalidKey(backend: backend) }
                 guard status == 429 || status >= 500, !last else {
                     throw CloudError.http(backend: backend, status: status, message: Self.message(in: data))

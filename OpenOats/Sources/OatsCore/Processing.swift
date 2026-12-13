@@ -55,6 +55,8 @@ public struct ProcessingOptions: Sendable {
     public var vocabulary = Vocabulary([])
     /// Also each Meeting's own names: its people, remembered voices, its title (`AutoVocabulary`).
     public var autoVocabulary = false
+    /// Where the Notes step's requests are counted, per Meeting; nil counts nothing.
+    public var usageLedger: UsageLedger?
 
     public init(transcription: any TranscriptionBackend, notes: (any NotesBackend)? = nil,
                 notesStep: @escaping NotesStep = Processing.defaultNotesStep, notesFolder: URL, keepAudio: Bool = true,
@@ -153,7 +155,10 @@ public enum Processing {
                 var name: String?
                 if let backend = options.notes {
                     do {
-                        try folder.writeCheckpoint("notes", try await options.notesStep(turns, backend))
+                        let notes = try await UsageLedger.$current.withValue(options.usageLedger) {
+                            try await UsageLedger.$meeting.withValue(folder.id) { try await options.notesStep(turns, backend) }
+                        }
+                        try folder.writeCheckpoint("notes", notes)
                         name = backend.name
                     } catch {
                         notesError = error

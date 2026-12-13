@@ -4,7 +4,7 @@ import OatsCore
 /// `oats notes <meeting id or folder>`: writes the Notes again with the saved Notes backend and prints the Meeting file.
 func notesCommand(_ meeting: String) async throws -> String {
     let folder = meetingStore.folder(id: meeting) ?? MeetingFolder(url: URL(fileURLWithPath: meeting))
-    let store = SettingsStore()
+    let store = SettingsStore(usageLedger: UsageLedger())
     guard store.load().notes.type != .none else { throw CLIError("No Notes backend is set. Choose one in Settings > AI.") }
     try Processing.prepareNotes(folder)
     let status = try await Processing.run(folder, options: store.processingOptions())

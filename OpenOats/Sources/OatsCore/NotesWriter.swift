@@ -33,7 +33,7 @@ public enum NotesWriter {
 
     public static func step(prompt: String = defaultPrompt, vocabulary: [String] = []) -> NotesStep {
         { turns, backend in
-            let corrected = try await correctVocabulary(turns, vocabulary, backend)
+            let corrected = try await UsageLedger.$purpose.withValue(.vocabulary) { try await correctVocabulary(turns, vocabulary, backend) }
             var system = prompt + "\n\nStart your reply with one line `Title: <short meeting title>`, then the notes."
             if !vocabulary.isEmpty { system += " Spell these names and terms exactly: \(vocabulary.joined(separator: ", "))." }
             var notes = Notes(reply: try await write(corrected.plainText, transcript: true, system: system, backend))

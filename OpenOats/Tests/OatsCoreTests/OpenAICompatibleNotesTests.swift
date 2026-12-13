@@ -131,7 +131,7 @@ import Testing
 
     @Test func testCallSendsOneTinyRequest() async throws {
         let stub = StubHTTP { _, _ in Self.reply(["content": "OK"]) }
-        try await backend(stub).test()
+        _ = try await backend(stub).test()
         #expect(stub.requests.count == 1)
     }
 

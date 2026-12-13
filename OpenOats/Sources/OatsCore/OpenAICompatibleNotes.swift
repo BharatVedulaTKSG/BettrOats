@@ -55,7 +55,10 @@ public struct OpenAICompatibleNotes: NotesBackend {
         }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
+        let start = Date()
         let json = try JSONSerialization.jsonObject(with: try await client.send(request)) as? [String: Any]
+        UsageLedger.record(service: "openai-compatible", model: json?["model"] as? String ?? model ?? client.backend,
+                           usage: TokenUsage(openAI: json), seconds: Date().timeIntervalSince(start))
         let choice = (json?["choices"] as? [[String: Any]])?.first
         guard let message = (ollama ? json?["message"] : choice?["message"]) as? [String: Any] else {
             throw CloudError.badResponse(backend: client.backend)
@@ -67,12 +70,5 @@ public struct OpenAICompatibleNotes: NotesBackend {
         text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { throw NotesError.empty } // e.g. a reasoning-only reply
         return text
-    }
-}
-
-extension NotesBackend {
-    /// The settings Test button: one tiny request that proves the address, key and model work.
-    public func test() async throws {
-        _ = try await complete(system: "Reply with the single word OK.", user: "Test")
     }
 }
