@@ -449,6 +449,14 @@ final class AppModel: ObservableObject {
         return process
     }
 
+    /// `oatsChild` with stdout kept, for a child that answers in JSON lines (`oats ask`).
+    static func oatsChild(stdout: Pipe, _ arguments: String...) -> Process {
+        let process = oatsChild()
+        process.arguments = arguments
+        process.standardOutput = stdout
+        return process
+    }
+
     /// Fetches the on-device model now, so the first Meeting doesn't wait for it.
     func downloadModel() {
         guard modelDownload == nil, settings.load().transcription.type == .onDevice else { return }
@@ -459,7 +467,7 @@ final class AppModel: ObservableObject {
                 AppModel.shared.modelDownload = ok ? "Transcription model ready." : "The transcription model will download with your first Meeting."
             }
         }
-        modelDownload = "Downloading the transcription model in the background…"
+        modelDownload = "Downloading the transcription model…"
         do { try process.run() } catch { modelDownload = nil }
     }
 
@@ -517,7 +525,7 @@ final class AppModel: ObservableObject {
     }
 
     /// The API keys of the saved backends, for the child's stdin.
-    private func passedSecrets() -> Data {
+    func passedSecrets() -> Data {
         let s = settings.load()
         var keys: [String: String] = [:]
         keys[SettingsStore.keyAccount(for: s.transcription)] = settings.apiKey(for: s.transcription)

@@ -62,6 +62,10 @@ import Testing
         #expect(text.actionItemsText == "☐ Marcus: move export to a background job\n☐ Ship on Thursday if the fix lands")
     }
 
+    @Test func taskCountIncludesTickedTasks() {
+        #expect(MeetingText.taskCount(in: "- [x] Ship\n* [X] Test\n- [ ] Docs\n- [] not a task\n- [ ]  ") == .init(done: 2, total: 3))
+    }
+
     @Test func teamsTextHasNoMarkdownMarks() {
         let teams = MeetingText(markdown: Self.file).teamsText
         #expect(teams.hasPrefix("Weekly Product Sync\n"))

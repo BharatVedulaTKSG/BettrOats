@@ -6,7 +6,7 @@ import OatsOnDevice
 let usage = """
 usage: oats transcribe <audio> [<system-audio>] [--language <code>] [--model <on-device model>] > meeting.md
        oats process <meeting-id> [--notes-folder <dir>]
-       oats notes <meeting>
+       oats notes <meeting> [--template <id>]
        oats record [--fake-source] [--seconds <n>] [--notes-folder <dir>]
        oats live <meeting-id> [--from-end]
        oats recover [--notes-folder <dir>]
@@ -19,9 +19,11 @@ usage: oats transcribe <audio> [<system-audio>] [--language <code>] [--model <on
        oats vocab <meeting-id>        (dry run: the lines the Vocabulary would spell differently)
        oats bench <meeting-id> [--seconds n] [--engine tdt|eou160|eou320|nemotron560|nemotron1120|all]
        oats mcp                       (Model Context Protocol server for Claude, over stdio)
+       oats ask                       (a question as JSON on stdin; the answer as JSON lines on stdout)
+       oats send <webhook|notion|linear|jira> <meeting-id|test> [--items 1,3]
 """
 
-/// `OATS_APP_CHILD=1`: run as the app's Processing child. API keys come on stdin (JSON account → key), so it never
+/// `OATS_APP_CHILD=1`: run as the app's Processing child. API keys come on stdin (JSON account → key, one line), so it never
 /// triggers a Keychain prompt, and it exits with the app (the Meeting stays queued and resumes on next launch).
 struct PassedSecrets: SecretStore {
     let keys: [String: String]
@@ -38,7 +40,7 @@ if appChild {
 }
 
 let settings = SettingsStore(secrets: appChild
-    ? PassedSecrets(keys: (try? JSONDecoder().decode([String: String].self, from: FileHandle.standardInput.readDataToEndOfFile())) ?? [:])
+    ? PassedSecrets(keys: (try? JSONDecoder().decode([String: String].self, from: Data((readLine() ?? "").utf8))) ?? [:])
     : Keychain(), makers: .withOnDevice { p in
     FileHandle.standardError.write(Data(String(format: "\rDownloading the transcription model… %3.0f%%", p * 100).utf8))
 }, usageLedger: UsageLedger())
@@ -110,7 +112,8 @@ do {
         print(try await run(folder, options))
     case ("download", 1): // onboarding
         try await OnDeviceTranscription(language: settings.load().language, choice: onDeviceChoice()).download()
-    case ("notes", 2): print(try await notesCommand(args[1]), terminator: "")
+    case ("notes", 2), ("notes", 4) where args[2] == "--template":
+        print(try await notesCommand(args[1], template: args.count == 4 ? args[3] : nil), terminator: "")
     case ("recover", _):
         args.removeFirst()
         try await recoverCommand(options: processingOptions(&args))
@@ -121,7 +124,11 @@ do {
         let seconds = args.firstIndex(of: "--seconds").flatMap { $0 + 1 < args.count ? Double(args[$0 + 1]) : nil }
         let source: any CaptureSource = args.contains("--fake-source") ? ToneSource() : LiveCapture(onProblem: log)
         try await recordCommand(source: source, seconds: seconds, language: settings.load().meetingLanguage, options: options)
-    case ("mcp", 1): MCPServer(version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "2.x").serve()
+    case ("mcp", 1):
+        MCPServer(library: MeetingLibrary(store: meetingStore), version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "2.x",
+                  canWrite: { settings.load().mcpWrite }, writeNotes: startNotesChild).serve()
+    case ("ask", 1): await askCommand()
+    case ("send", 3...5): exit(await sendCommand(Array(args.dropFirst())))
     case ("indic", 2...6): try await indicCommand(Array(args.dropFirst()))
     case ("draft", 2): try await draftCommand(args[1]) // the app's background draft child, during a recording
     case ("bench", 2...6):

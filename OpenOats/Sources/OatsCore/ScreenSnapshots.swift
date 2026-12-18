@@ -33,6 +33,22 @@ extension MeetingFolder {
             .sorted { $0.time < $1.time }
     }
 
+    /// Text read off the snapshots for the Notes prompt, one `[HH:MM:SS] text` line each, repeats dropped, at most
+    /// `maxChars`; nil when there is none. Read from a `000754.txt` beside each PNG.
+    // ponytail: nothing writes the .txt files yet (no OCR runs anywhere); an OCR pass at capture or in `oats` fills them.
+    public func screenText(maxChars: Int = 4_000) -> String? {
+        var seen = Set<String>(), out = ""
+        for snapshot in screenSnapshots() {
+            guard let raw = try? String(contentsOf: snapshot.url.deletingPathExtension().appendingPathExtension("txt"), encoding: .utf8) else { continue }
+            let text = String(raw.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(maxChars / 4))
+            guard !text.isEmpty, seen.insert(text).inserted else { continue }
+            let line = "[\(Processing.clock(snapshot.time))] \(text)"
+            guard out.count + line.count + 1 <= maxChars else { break }
+            out += out.isEmpty ? line : "\n" + line
+        }
+        return out.isEmpty ? nil : out
+    }
+
     /// Writes `image` as a PNG at `time`; a snapshot already at that second is replaced.
     @discardableResult
     public func saveScreenSnapshot(_ image: CGImage, at time: TimeInterval) throws -> ScreenSnapshot {

@@ -109,6 +109,8 @@ Each milestone ends with something runnable and its checks passing.
 
 Live transcript or captions, suggestions, knowledge base, embeddings, Sidecast, Ask, calendar, webhooks, Apple Notes, Granola import, templates, mini bar and overlays, splitting Them into named people. Meeting detection returns in 2.1 as a "Record this meeting?" prompt ([ADR 0005](docs/adr/0005-meeting-detection-asks-about-the-app-on-the-mic.md)).
 
+**After 2.0:** Ask, templates, folders, search across Meetings and sending notes elsewhere return as AI on demand ([ADR 0008](docs/adr/0008-ai-on-demand.md)); [docs/GRANOLA_PARITY.md](docs/GRANOLA_PARITY.md) has the designs and the build order. Suggestions during the call, the knowledge base and Sidecast stay out.
+
 ## Risks
 
 - **Echo removal on speakers** is the hardest correctness problem; if similarity matching isn't enough, fall back to the 1.x acoustic echo filter at Processing time.

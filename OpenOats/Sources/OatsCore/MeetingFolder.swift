@@ -14,6 +14,8 @@ public struct MeetingStatus: Codable, Sendable, Equatable {
     /// Length of the longest track in seconds, set by Processing.
     public var duration: TimeInterval?
     public var completedSteps: [Step] = []
+    /// When Processing began the step it is on; nil outside a run.
+    public var stepStartedAt: Date?
     public var transcriptionBackend: String?
     public var notesBackend: String?
     public var lastError: String?
@@ -33,6 +35,12 @@ public struct MeetingStatus: Codable, Sendable, Equatable {
     /// A Self-recording: only your microphone was recorded (no call, no system audio). Tagged `self-recording` in the
     /// Meeting file; otherwise processed like any Meeting. nil for a Meeting.
     public var selfRecording: Bool?
+    /// The folders you put the Meeting in; also `tags` in the Meeting file. nil for none.
+    public var folders: [String]?
+    /// The `NoteTemplate` id the Notes are written with; nil = the default template (Settings).
+    public var template: String?
+    /// Regenerated Notes wait in `notes.json` while the user's edited Notes stay in the Meeting file.
+    public var newNotes: Bool?
 
     public init(state: State, startedAt: Date, language: String? = nil) {
         self.state = state

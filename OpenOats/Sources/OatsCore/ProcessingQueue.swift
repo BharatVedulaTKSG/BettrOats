@@ -23,14 +23,18 @@ public actor ProcessingQueue {
         self.init(store: store) { folder in _ = try? await Processing.run(folder, options: options()) }
     }
 
-    /// Queues every Meeting left in `processing` (on launch, after `recoverInterruptedMeetings()`).
+    /// Queues every Meeting left in `processing` (on launch, after `recoverInterruptedMeetings()`). A run that died
+    /// left its step's start time; it waits again, so that goes.
     public func resumePending() {
-        for folder in store.list() where (try? folder.readStatus().state) == .processing { add(folder.id) }
+        for folder in store.list() where (try? folder.readStatus().state) == .processing {
+            if !folder.isBusy { _ = try? folder.updateStatus { $0.stepStartedAt = nil } }
+            add(folder.id)
+        }
     }
 
-    /// Queues a Meeting: after Stop, for Retry, import, or after `Processing.prepareReprocess`.
+    /// Queues a Meeting: after Stop, for Retry, import, or after `Processing.prepareReprocess`. Waiting, no step runs.
     public func enqueue(_ folder: MeetingFolder) throws {
-        try folder.updateStatus { $0.state = .processing }
+        try folder.updateStatus { $0.state = .processing; $0.stepStartedAt = nil }
         add(folder.id)
     }
 

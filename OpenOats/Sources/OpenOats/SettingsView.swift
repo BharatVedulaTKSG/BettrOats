@@ -15,6 +15,7 @@ struct SettingsView: View {
             SpeakersTab(model: model).tabItem { Label("Speakers", systemImage: "person.2.wave.2") }.tag(SettingsModel.Tab.speakers)
             TranscriptionTab(model: model).tabItem { Label("Transcription", systemImage: "waveform") }.tag(SettingsModel.Tab.transcription)
             NotesTab(model: model).tabItem { Label("Notes", systemImage: "note.text") }.tag(SettingsModel.Tab.notes)
+            IntegrationsTab(model: model).tabItem { Label("Integrations", systemImage: "paperplane") }.tag(SettingsModel.Tab.integrations)
         }
         .accessibilityIdentifier("settings.tabView")
         .frame(width: 560, height: 600)
@@ -246,6 +247,10 @@ struct NotesTab: View {
                     TextEditor(text: model.notesPrompt).font(.body.monospaced()).frame(minHeight: 160)
                     Button("Reset to Default") { model.settings.notesPrompt = nil }.disabled(model.settings.notesPrompt == nil)
                 } header: { Text("Prompt") }
+                TemplatesSection(model: model)
+                RecipesSection()
+                AboutMeSection()
+                FindByMeaningSection(model: model)
             }
             ClaudeSection(model: model)
         }
@@ -350,6 +355,9 @@ struct ClaudeSection: View {
             if let message = model.claudeMessage {
                 Text(message).foregroundStyle(.secondary)
             }
+            Toggle("Let Claude change Meetings", isOn: $model.settings.mcpWrite)
+                .help("Claude can file Meetings and edit their Notes. It can't delete.")
+                .accessibilityIdentifier("settings.mcpWrite")
         } header: { Text("Claude") } footer: {
             Text("Lets Claude read your Meetings when you ask.").foregroundStyle(.secondary)
         }

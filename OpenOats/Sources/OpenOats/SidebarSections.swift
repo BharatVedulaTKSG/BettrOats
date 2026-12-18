@@ -1,18 +1,32 @@
 import OatsCore
 import SwiftUI
 
-/// The sidebar header's people filter: everyone in your Meetings, most Meetings first. Choosing someone shows only
-/// the Meetings with them; choosing them again, All Meetings, or the chip's ✕ shows all. The full list, with voices,
-/// is Settings → People.
+/// The sidebar header's filter: everyone in your Meetings, most Meetings first, and your folders. Choosing someone
+/// shows only the Meetings with them, choosing a folder only the Meetings in it; choosing it again, All Meetings, or
+/// the chip's ✕ shows all. The full list of people, with voices, is Settings → People.
 struct PeopleFilter: View {
     let people: [PeopleIndex.Person]
     @Binding var selected: String?
+    var folders: [Folders.Folder] = []
+    var folder: Binding<String?> = .constant(nil)
+
+    private var filtering: Bool { selected != nil || folder.wrappedValue != nil }
 
     var body: some View {
-        if !people.isEmpty {
+        if !people.isEmpty || !folders.isEmpty {
             Menu {
-                Button { choose(nil) } label: {
-                    if selected == nil { Label("All Meetings", systemImage: "checkmark") } else { Text("All Meetings") }
+                Button { withAnimation(Theme.snappy) { selected = nil; folder.wrappedValue = nil } } label: {
+                    if !filtering { Label("All Meetings", systemImage: "checkmark") } else { Text("All Meetings") }
+                }
+                if !folders.isEmpty {
+                    Section("In folder") {
+                        ForEach(folders) { item in
+                            Button { withAnimation(Theme.snappy) { folder.wrappedValue = folder.wrappedValue == item.name ? nil : item.name } } label: {
+                                let text = "\(item.name)  \(item.count)"
+                                if folder.wrappedValue == item.name { Label(text, systemImage: "checkmark") } else { Label { Text(text) } icon: { Image(nsImage: OatTexture.swatch(item.name)) } }
+                            }
+                        }
+                    }
                 }
                 Section("With") {
                     ForEach(people) { person in
@@ -23,16 +37,17 @@ struct PeopleFilter: View {
                     }
                 }
             } label: {
-                Image(systemName: selected == nil ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
-                    .foregroundStyle(selected == nil ? Theme.ink3 : Theme.accent)
+                Image(systemName: filtering ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+                    .foregroundStyle(filtering ? Theme.accent : Theme.ink3)
             }
             .menuStyle(.button)
             .menuIndicator(.hidden)
             .buttonStyle(QuietButtonStyle(square: true))
             .fixedSize()
-            .help(selected.map { "Showing Meetings with \($0)" } ?? "Show only the Meetings with someone")
-            .accessibilityLabel("Filter by person")
-            .accessibilityValue(selected ?? "All Meetings")
+            .help("Filter Meetings")
+            .accessibilityLabel("Filter Meetings")
+            .accessibilityValue([selected, folder.wrappedValue].compactMap { $0 }.joined(separator: ", ").isEmpty
+                ? "All Meetings" : [selected, folder.wrappedValue].compactMap { $0 }.joined(separator: ", "))
             .accessibilityIdentifier("meetings.people")
         }
     }

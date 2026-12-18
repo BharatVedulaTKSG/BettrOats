@@ -89,7 +89,8 @@ struct MenuView: View {
             openLiveWindow: { act { AppActions.openLiveWindow() } },
             checkForUpdates: { act { Updater.shared.check() } },
             about: { act { AppActions.openAbout() } },
-            quit: { NSApp.terminate(nil) })
+            quit: { NSApp.terminate(nil) },
+            ask: { act { AskWindow.open() } })
     }
 
     private func act(_ action: () -> Void) {
@@ -166,6 +167,7 @@ struct MenuPanel: View {
         var checkForUpdates: @MainActor () -> Void
         var about: @MainActor () -> Void
         var quit: @MainActor () -> Void
+        var ask: @MainActor () -> Void = {}
 
         static let none = Actions(record: {}, recordSelf: {}, stop: {}, unmute: {}, setup: {}, allowMic: {}, open: { _ in }, prepare: { _ in }, join: { _ in },
                                   openMeetings: {}, openSettings: {}, liveSettings: {}, openLiveWindow: {}, checkForUpdates: {},
@@ -311,7 +313,7 @@ struct MenuPanel: View {
             HStack(alignment: .center, spacing: Theme.s3) {
                 // A live timer only while the panel shows; a hidden one would keep redrawing.
                 Group {
-                    if visible { Text(recording.startedAt, style: .timer) } else { Text(Self.elapsed(since: recording.startedAt)) }
+                    if visible { ElapsedText(since: recording.startedAt) } else { Text(Self.elapsed(since: recording.startedAt)) }
                 }
                 .font(Theme.clock).foregroundStyle(.primary)
                 .accessibilityLabel("Elapsed time")
@@ -324,26 +326,21 @@ struct MenuPanel: View {
                 .accessibilityHint(state.hotkey.map { "Shortcut \($0)" } ?? "")
                 .help("Stop Recording")
             }
-            VStack(spacing: Theme.s2) {
-                HStack(spacing: Theme.s2) {
-                    LevelMeter(label: "You", speaker: "You", running: visible, labelWidth: 40) { recording.level(.mic) }
-                    // Muted in Teams: your side records silence. The button unmutes you there.
-                    if recording.muted {
-                        Button(action: actions.unmute) {
-                            Image(systemName: "mic.slash.fill").font(.system(size: 10, weight: .semibold))
-                        }
-                        .buttonStyle(MuteButtonStyle())
-                        .help("Muted in Teams, so your side records silence. Click to unmute.")
-                        .accessibilityLabel("Unmute in Teams")
-                        .transition(.opacity)
+            // The levels as a row of grains: You on the left, Them (the call's audio) on the right.
+            HStack(spacing: Theme.s2) {
+                // Muted in Teams: your side records silence. The button unmutes you there.
+                if recording.muted {
+                    Button(action: actions.unmute) {
+                        Image(systemName: "mic.slash.fill").font(.system(size: 10, weight: .semibold))
                     }
+                    .buttonStyle(MuteButtonStyle())
+                    .help("Muted in Teams, so your side records silence. Click to unmute.")
+                    .accessibilityLabel("Unmute in Teams")
+                    .transition(.opacity)
                 }
-                if !recording.selfRecording {
-                    HStack(spacing: Theme.s2) {
-                        LevelMeter(label: "Them", speaker: "Them", running: visible, labelWidth: 40) { recording.level(.system) }
-                        if recording.muted { Color.clear.frame(width: MuteButtonStyle.size, height: 1) }
-                    }
-                }
+                Text("You").font(Theme.meta).foregroundStyle(Theme.ink2)
+                OatLevelStrip(level: recording.level, split: !recording.selfRecording, running: visible).frame(height: 18)
+                if !recording.selfRecording { Text("Them").font(Theme.meta).foregroundStyle(Theme.ink2) }
             }
             if recording.lowDisk != nil || state.live.problem != nil {
                 VStack(alignment: .leading, spacing: Theme.s1) {
@@ -445,8 +442,10 @@ struct MenuPanel: View {
                 Button { actions.open(meeting.id) } label: {
                     VStack(alignment: .leading, spacing: 5) {
                         HStack(spacing: Theme.s2) {
-                            Image(systemName: meeting.active ? "waveform" : "clock")
-                                .font(.system(size: 12))
+                            Group {
+                                if meeting.active { MarkGlyph(state: .processing, running: visible).frame(width: 14, height: 14) }
+                                else { Image(systemName: "clock").font(.system(size: 12)) }
+                            }
                                 .foregroundStyle(meeting.active ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(.secondary))
                                 .frame(width: 16)
                             Text(meeting.label).font(Theme.ui).foregroundStyle(.primary).lineLimit(1).truncationMode(.tail)
@@ -550,6 +549,8 @@ struct MenuPanel: View {
                 .help("Settings (⌘,)")
                 .accessibilityLabel("Settings")
             Menu {
+                Button("Ask About Your Meetings\u{2026}", action: actions.ask)
+                Divider()
                 Button("About BettrOats", action: actions.about)
                 if state.updates { Button("Check for Updates…", action: actions.checkForUpdates) }
                 Divider()
@@ -677,7 +678,7 @@ private struct MuteButtonStyle: ButtonStyle {
 }
 
 /// A keyboard shortcut with no button of its own on screen.
-private struct HiddenShortcut: View {
+struct HiddenShortcut: View {
     let key: KeyEquivalent
     let action: @MainActor () -> Void
 
@@ -860,109 +861,6 @@ private struct GlassTile: ViewModifier {
                 content.glassEffect(glass, in: shape)
             }
         }
-    }
-}
-
-/// One track's level as 24 segments, the last three amber. Core Animation layers moved by a 15 Hz timer that runs
-/// only while the window is on screen, so a closed panel costs nothing and an open one stays cheap.
-struct LevelMeter: View {
-    let label: String
-    let speaker: String
-    let running: Bool
-    var labelWidth: CGFloat = 78
-    let level: () -> Float
-
-    var body: some View {
-        HStack(spacing: Theme.s3) {
-            Text(label).font(Theme.meta).foregroundStyle(Theme.ink2).frame(width: labelWidth, alignment: .leading)
-            Bar(running: running, level: level).frame(height: 8)
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(label) level, \(speaker)")
-    }
-
-    private struct Bar: NSViewRepresentable {
-        let running: Bool
-        let level: () -> Float
-        func makeNSView(context: Context) -> MeterView { MeterView(level: level) }
-        func updateNSView(_ view: MeterView, context: Context) { view.running = running }
-    }
-}
-
-final class MeterView: NSView {
-    private static let segments = 24
-    private let level: () -> Float
-    private let track = CAShapeLayer(), clip = CALayer(), lit = CAGradientLayer(), litShape = CAShapeLayer()
-    private var timer: Timer?
-    var running = false { didSet { if running != oldValue { visibilityChanged() } } }
-
-    init(level: @escaping () -> Float) {
-        self.level = level
-        super.init(frame: .zero)
-        wantsLayer = true
-        clip.masksToBounds = true
-        lit.mask = litShape
-        lit.startPoint = CGPoint(x: 0, y: 0.5)
-        lit.endPoint = CGPoint(x: 1, y: 0.5)
-        clip.addSublayer(lit)
-        layer?.addSublayer(track)
-        layer?.addSublayer(clip)
-    }
-
-    required init?(coder: NSCoder) { nil }
-
-    override func layout() {
-        super.layout()
-        let path = CGMutablePath(), n = CGFloat(Self.segments), gap: CGFloat = 2
-        let width = (bounds.width - gap * (n - 1)) / n
-        for i in 0..<Self.segments {
-            path.addRoundedRect(in: CGRect(x: CGFloat(i) * (width + gap), y: 0, width: width, height: bounds.height), cornerWidth: 1.5, cornerHeight: 1.5)
-        }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        for shape in [track, litShape] { shape.frame = bounds; shape.path = path }
-        lit.frame = bounds
-        lit.locations = [0, NSNumber(value: Double(Self.segments - 3) / Double(Self.segments)), NSNumber(value: Double(Self.segments - 3) / Double(Self.segments)), 1]
-        CATransaction.commit()
-        colors()
-        tick()
-    }
-
-    override func viewDidChangeEffectiveAppearance() { colors() }
-
-    private func colors() {
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            // Relative to the text colour, so the unlit segments show on glass and on a solid (Reduce Transparency) tile.
-            track.fillColor = NSColor.labelColor.withAlphaComponent(0.12).cgColor
-            let accent = NSColor(Theme.accent).cgColor, amber = NSColor(Theme.attention).cgColor
-            lit.colors = [accent, accent, amber, amber]
-        }
-    }
-
-    override func viewDidMoveToWindow() {
-        NotificationCenter.default.removeObserver(self)
-        if let window {
-            NotificationCenter.default.addObserver(self, selector: #selector(visibilityChanged), name: NSWindow.didChangeOcclusionStateNotification, object: window)
-        }
-        visibilityChanged()
-    }
-
-    @objc private func visibilityChanged() {
-        timer?.invalidate()
-        timer = nil
-        guard running, let window, window.occlusionState.contains(.visible) else { return }
-        let timer = Timer(timeInterval: 1.0 / 15, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
-        RunLoop.main.add(timer, forMode: .common)
-        self.timer = timer
-    }
-
-    private func tick() {
-        let n = CGFloat(Self.segments), step = (bounds.width + 2) / n
-        let lit = (CGFloat(level()).squareRoot() * n).rounded()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        clip.frame = CGRect(x: 0, y: 0, width: lit * step, height: bounds.height)
-        CATransaction.commit()
     }
 }
 

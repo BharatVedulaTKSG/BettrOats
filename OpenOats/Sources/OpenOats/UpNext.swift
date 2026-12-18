@@ -260,6 +260,7 @@ struct PrepDetail: View {
             }
             Label("Prep notes: when you record this meeting, they become its notes.", systemImage: "calendar.badge.clock")
                 .font(Theme.meta).foregroundStyle(Theme.ink3).padding(.top, Theme.s5)
+            BriefButton(event: event, store: store, notes: $text).padding(.top, Theme.s3)
             HStack(alignment: .firstTextBaseline) {
                 Text("Notes").font(Theme.eyebrow).textCase(.uppercase).tracking(0.6).foregroundStyle(Theme.ink3)
                 Spacer()

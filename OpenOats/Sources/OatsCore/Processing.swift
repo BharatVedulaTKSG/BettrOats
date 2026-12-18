@@ -57,6 +57,10 @@ public struct ProcessingOptions: Sendable {
     public var autoVocabulary = false
     /// Where the Notes step's requests are counted, per Meeting; nil counts nothing.
     public var usageLedger: UsageLedger?
+    /// The Notes step for a Meeting's own template (`MeetingStatus.template`); nil, or nil for the id, uses `notesStep`.
+    public var templateStep: (@Sendable (String?) -> NotesStep?)?
+    /// `AboutMe.text()`, added to the notes prompt; nil adds nothing.
+    public var aboutMe: String?
 
     public init(transcription: any TranscriptionBackend, notes: (any NotesBackend)? = nil,
                 notesStep: @escaping NotesStep = Processing.defaultNotesStep, notesFolder: URL, keepAudio: Bool = true,
@@ -102,6 +106,7 @@ public enum Processing {
         var status = try folder.updateStatus {
             $0.state = .processing
             $0.lastError = nil
+            $0.stepStartedAt = Date()
         }
         var notesError: Error?
         do {
@@ -137,27 +142,42 @@ public enum Processing {
                     $0.duration = durations.max()
                     $0.transcriptionBackend = options.transcription.name
                     $0.completedSteps.append(.transcribe)
+                    $0.stepStartedAt = Date()
                 }
             }
             if !status.completedSteps.contains(.speakers) {
                 if let separator = options.separator, !folder.isMixed, let system = folder.trackFiles(.system).first {
                     status = try await separateSpeakers(folder, audio: system, separator: separator, voiceBookURL: options.voiceBookURL)
                 }
-                status = try folder.updateStatus { $0.completedSteps.append(.speakers) }
+                status = try folder.updateStatus { $0.completedSteps.append(.speakers); $0.stepStartedAt = Date() }
             }
             if !status.completedSteps.contains(.merge) {
                 let turns = try mergedTurns(folder, transcription: options.transcription)
                 try folder.writeCheckpoint("transcript", turns)
-                status = try folder.updateStatus { $0.completedSteps.append(.merge) }
+                status = try folder.updateStatus { $0.completedSteps.append(.merge); $0.stepStartedAt = Date() }
             }
             let turns = folder.readCheckpoint("transcript", as: [Turn].self) ?? []
             if !status.completedSteps.contains(.notes) {
                 var name: String?
                 if let backend = options.notes {
+                    // Notes typed before the first Meeting file (during the call, prep notes) are the outline to
+                    // enhance, kept as written; `edited-notes` from now on means edited after Processing.
+                    if status.meetingFile == nil, let typed = folder.readCheckpoint(editedNotes, as: String.self) {
+                        if !typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { try folder.writeCheckpoint(userNotes, typed) }
+                        try? FileManager.default.removeItem(at: folder.checkpointURL(editedNotes))
+                    }
+                    let mine = folder.readCheckpoint(userNotes, as: String.self)
+                    let notesStep = options.templateStep?(status.template) ?? options.notesStep
                     do {
                         let notes = try await UsageLedger.$current.withValue(options.usageLedger) {
                             try await UsageLedger.$meeting.withValue(folder.id) {
-                                try await NotesWriter.$recordedAt.withValue(status.startedAt) { try await options.notesStep(turns, backend) }
+                                try await NotesWriter.$recordedAt.withValue(status.startedAt) {
+                                    try await NotesWriter.$userNotes.withValue(mine) {
+                                        try await NotesWriter.$aboutMe.withValue(options.aboutMe) {
+                                            try await NotesWriter.$screenText.withValue(folder.screenText()) { try await notesStep(turns, backend) }
+                                        }
+                                    }
+                                }
                             }
                         }
                         try folder.writeCheckpoint("notes", notes)
@@ -179,10 +199,12 @@ public enum Processing {
             return try folder.updateStatus {
                 $0.state = .needsAttention
                 $0.lastError = error.localizedDescription
+                $0.stepStartedAt = nil
             }
         }
         return try folder.updateStatus {
             $0.state = notesError == nil ? .done : .needsAttention
+            $0.stepStartedAt = nil
             $0.lastError = notesError.map { "Needs attention: the Notes weren't written. \($0.localizedDescription)" }
         }
     }
@@ -438,6 +460,9 @@ public enum Processing {
     /// The user's own Notes, typed in the window. Kept beside the checkpoints (re-processing leaves it), so a
     /// re-processed Meeting file keeps them in place of the generated Notes.
     static let editedNotes = "edited-notes"
+    /// The notes the user typed before Processing (during the call, prep notes), as they wrote them: the outline the
+    /// Notes step enhances. Kept through re-processing and Regenerate.
+    public static let userNotes = "user-notes"
 
     /// Replaces the Notes of the Meeting file (everything between its title and `## Transcript`) with `markdown`.
     public static func saveNotes(_ folder: MeetingFolder, _ markdown: String) throws {
@@ -511,12 +536,12 @@ public enum Processing {
         let status = try folder.readStatus()
         let notes = folder.readCheckpoint("notes", as: Notes.self)
         let title = status.title ?? notes?.title
-        let written = folder.readCheckpoint(editedNotes, as: String.self) ?? notes?.markdown
+        let written = folder.readCheckpoint(editedNotes, as: String.self) ?? notes?.markdown ?? folder.readCheckpoint(userNotes, as: String.self)
         let content = MeetingFileWriter.Content(
             meetingID: folder.id, title: title, startedAt: status.startedAt, duration: status.length ?? 60,
             language: status.language, engine: status.transcriptionBackend, interrupted: status.interrupted,
             notes: written, turns: notes?.turns ?? turns, defaultSpeaker: folder.isMixed ? "Speaker" : "You",
-            selfRecording: status.selfRecording == true
+            selfRecording: status.selfRecording == true, folders: status.folders ?? []
         )
         let data = Data(MeetingFileWriter.markdown(content).utf8)
         let fm = FileManager.default

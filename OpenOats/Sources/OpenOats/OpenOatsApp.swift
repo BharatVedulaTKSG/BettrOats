@@ -18,7 +18,7 @@ struct OpenOatsApp: App {
         MenuBarExtra(isInserted: .constant(ProcessInfo.processInfo.environment["BETTROATS_SNAPSHOTS_ONLY"] != "notes")) {
             MenuView(model: model)
         } label: {
-            MenuBarLabel(recording: model.recorder != nil)
+            MenuBarLabel(state: model.recorder != nil ? .recording : model.processingID != nil ? .processing : .idle)
         }
         .menuBarExtraStyle(.window)
         Window("BettrOats", id: AppActions.mainWindowID) {
@@ -32,6 +32,11 @@ struct OpenOatsApp: App {
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 560, height: 640)
         .defaultPosition(.topTrailing)
+        Window("Ask", id: AskWindow.windowID) {
+            AskWindow()
+        }
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 520, height: 640)
         Window("About BettrOats", id: AboutView.windowID) {
             AboutView()
         }
@@ -67,17 +72,18 @@ enum AppActions {
     static var openLiveWindow: () -> Void = {}
     static var openAbout: () -> Void = {}
     static var openWhatsNew: () -> Void = {}
+    static var openAsk: () -> Void = {}
 }
 
 /// The status item icon. Its environment is the first one SwiftUI builds, so it captures the window actions.
 struct MenuBarLabel: View {
-    let recording: Bool
+    let state: MarkState
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
 
     var body: some View {
-        Image(nsImage: Self.icon(recording: recording))
-            .accessibilityLabel(recording ? "BettrOats, recording" : "BettrOats")
+        Image(nsImage: Self.icon(state))
+            .accessibilityLabel(state == .recording ? "BettrOats, recording" : state == .processing ? "BettrOats, processing" : "BettrOats")
             .onAppear {
                 AppActions.openMainWindow = { [openWindow] in
                     Dock.show()
@@ -95,6 +101,10 @@ struct MenuBarLabel: View {
                     Dock.show()
                     openWindow(id: WhatsNewView.windowID)
                 }
+                AppActions.openAsk = { [openWindow] in
+                    Dock.show()
+                    openWindow(id: AskWindow.windowID)
+                }
                 AppActions.openSettings = { [openSettings] in
                     Dock.show()
                     openSettings()
@@ -110,16 +120,20 @@ struct MenuBarLabel: View {
 }
 
 extension MenuBarLabel {
-    /// A template glyph of the oat leaves: outlined when idle, filled while recording, so the state reads by shape.
-    static func icon(recording: Bool) -> NSImage {
+    /// A template glyph of the oat leaves, one still image per state (`MarkState`): outlined when idle, filled
+    /// while recording, the centre leaf filled while Processing. No timer: the image changes only with the state.
+    static func icon(_ state: MarkState) -> NSImage {
         let image = NSImage(size: NSSize(width: 18, height: 16), flipped: false) { _ in
             guard let context = NSGraphicsContext.current?.cgContext else { return false }
-            context.addPath(OatLeaves.cgPath(in: CGRect(x: 1.5, y: 0.5, width: 15, height: 15), flipped: true))
+            let paths = OatLeaves.glyph(state, in: CGRect(x: 1.5, y: 0.5, width: 15, height: 15), flipped: true)
             context.setFillColor(NSColor.black.cgColor)
             context.setStrokeColor(NSColor.black.cgColor)
             context.setLineWidth(1.2)
             context.setLineJoin(.round)
-            if recording { context.fillPath() } else { context.strokePath() }
+            context.addPath(paths.fill)
+            context.fillPath()
+            context.addPath(paths.stroke)
+            context.strokePath()
             return true
         }
         image.isTemplate = true

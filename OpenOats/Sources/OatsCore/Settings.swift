@@ -16,6 +16,8 @@ public struct Settings: Codable, Sendable, Equatable {
     public var notes = NotesConfig(type: .none)
     /// nil = `NotesWriter.defaultPrompt` (Reset sets it back to nil).
     public var notesPrompt: String?
+    /// The `NoteTemplate` id for Meetings without their own; nil = `notesPrompt`.
+    public var defaultTemplate: String?
     public var deleteAudioAfterProcessing = false
     /// Meeting detection: a "Record this meeting?" prompt when a Call starts.
     public var askToRecordCalls = true
@@ -47,6 +49,13 @@ public struct Settings: Codable, Sendable, Equatable {
     /// While recording, also film the Teams call window or the whole screen (`ScreenVideoSource`). Off by default;
     /// needs Screen Recording.
     public var screenVideo = ScreenVideoSource.off
+    /// Let Claude, through `oats mcp`, file Meetings in folders, add to their Notes and write them again. Off by default.
+    public var mcpWrite = false
+    /// Where Send to… can send a Meeting's Notes (`Integration`). Their secrets are in the Keychain.
+    public var integrations = IntegrationSettings()
+    /// Ask across Meetings, when it must search, first asks the Notes backend for related words to search with too
+    /// (`Ask.expansions`, in the `oats ask` child). Off by default.
+    public var findByMeaning = false
 
     public init() {}
 
@@ -61,6 +70,7 @@ public struct Settings: Codable, Sendable, Equatable {
         transcription = try c.decodeIfPresent(TranscriptionConfig.self, forKey: .transcription) ?? d.transcription
         notes = try c.decodeIfPresent(NotesConfig.self, forKey: .notes) ?? d.notes
         notesPrompt = try c.decodeIfPresent(String.self, forKey: .notesPrompt)
+        defaultTemplate = try c.decodeIfPresent(String.self, forKey: .defaultTemplate)
         deleteAudioAfterProcessing = try c.decodeIfPresent(Bool.self, forKey: .deleteAudioAfterProcessing) ?? false
         askToRecordCalls = try c.decodeIfPresent(Bool.self, forKey: .askToRecordCalls) ?? true
         ignoredCallApps = try c.decodeIfPresent([String].self, forKey: .ignoredCallApps) ?? []
@@ -76,6 +86,9 @@ public struct Settings: Codable, Sendable, Equatable {
         teamsSpeakingRing = try c.decodeIfPresent(Bool.self, forKey: .teamsSpeakingRing) ?? true
         shareSnapshots = try c.decodeIfPresent(Bool.self, forKey: .shareSnapshots) ?? false
         screenVideo = (try? c.decodeIfPresent(ScreenVideoSource.self, forKey: .screenVideo)) ?? .off
+        mcpWrite = try c.decodeIfPresent(Bool.self, forKey: .mcpWrite) ?? false
+        integrations = try c.decodeIfPresent(IntegrationSettings.self, forKey: .integrations) ?? IntegrationSettings()
+        findByMeaning = try c.decodeIfPresent(Bool.self, forKey: .findByMeaning) ?? false
     }
 
     /// The language a new Meeting is recorded in.
@@ -176,18 +189,23 @@ public struct SettingsStore: @unchecked Sendable {
         nonmutating set { defaults.set(newValue ? Date() : nil, forKey: "v2.consentAcknowledged") }
     }
 
-    /// What `ProcessingQueue` and `oats process` run with, from the saved settings.
-    public func processingOptions() -> ProcessingOptions {
+    /// What `ProcessingQueue` and `oats process` run with, from the saved settings. The Notes follow the Meeting's
+    /// template, else the default template, else the notes prompt.
+    public func processingOptions(templates folder: URL = NoteTemplate.folderURL) -> ProcessingOptions {
         let s = load()
+        let terms = Vocabulary(s.vocabulary).terms.map(\.text), templates = NoteTemplate.all(in: folder)
+        let step: @Sendable (String?) -> NotesStep? = { id in templates.first { $0.id == id }.map { NotesWriter.step(template: $0, vocabulary: terms) } }
         var options = ProcessingOptions(
             transcription: transcriptionBackend(s.transcription), notes: notesBackend(s.notes),
-            notesStep: NotesWriter.step(prompt: s.notesPrompt ?? NotesWriter.defaultPrompt, vocabulary: Vocabulary(s.vocabulary).terms.map(\.text)),
+            notesStep: step(s.defaultTemplate) ?? NotesWriter.step(prompt: s.notesPrompt ?? NotesWriter.defaultPrompt, vocabulary: terms),
             notesFolder: s.notesFolder, keepAudio: !s.deleteAudioAfterProcessing, removeEcho: s.echoCancellation,
             separator: s.separateSpeakers ? makers.separator?() : nil, voiceBookURL: VoiceBook.defaultURL
         )
         options.vocabulary = Vocabulary(s.vocabulary)
         options.autoVocabulary = s.autoVocabulary
         options.usageLedger = usageLedger
+        options.templateStep = step
+        options.aboutMe = AboutMe.text()
         return options
     }
 

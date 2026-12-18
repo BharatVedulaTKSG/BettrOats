@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// One row of the window's meeting list: a Meeting folder (with its Meeting file once written) or a Meeting file
 /// with no folder (carried over from 1.x).
@@ -14,6 +15,10 @@ public struct MeetingEntry: Identifiable, Sendable, Equatable {
     public var meetingFile: URL?
     /// Only your microphone was recorded: the list and the Meeting show a Self-recording tag.
     public var selfRecording = false
+    /// The folders the Meeting is in (a Meeting file without a Meeting folder: its other tags).
+    public var folders: [String] = []
+    /// Ticked and all tasks in the Meeting file's Notes; nil without a Meeting file.
+    public var tasks: MeetingText.Tasks?
 
     /// Mic, System or mixed track files kept in the Meeting folder.
     public var audioFiles: [URL] { folder.map { f in Track.allCases.flatMap { f.trackFiles($0) } } ?? [] }
@@ -40,7 +45,8 @@ extension MeetingStore {
                 id: folder.id, title: file.flatMap { MeetingFileHeader(url: $0)?.title } ?? status.title
                     ?? (selfRecording ? MeetingFileWriter.selfRecordingTitle(status.startedAt) : MeetingFileWriter.fallbackTitle(status.startedAt)),
                 date: status.startedAt, duration: status.length,
-                state: state, folder: folder, meetingFile: file, selfRecording: selfRecording)
+                state: state, folder: folder, meetingFile: file, selfRecording: selfRecording, folders: status.folders ?? [],
+                tasks: file.flatMap(Self.tasks))
         }
         let owned = Set(entries.compactMap { $0.meetingFile?.resolvingSymlinksInPath().path })
         let files = (try? FileManager.default.contentsOfDirectory(at: notesFolder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
@@ -50,9 +56,22 @@ extension MeetingStore {
             entries.append(MeetingEntry(
                 id: url.path, title: header.title ?? url.deletingPathExtension().lastPathComponent,
                 date: header.date ?? mtime ?? .distantPast, duration: header.minutes.map { Double($0) * 60 },
-                state: .done, meetingFile: url, selfRecording: header.selfRecording))
+                state: .done, meetingFile: url, selfRecording: header.selfRecording,
+                folders: header.tags.filter { $0 != MeetingFileWriter.selfRecordingTag }, tasks: Self.tasks(url)))
         }
         return entries.sorted { $0.date > $1.date }
+    }
+
+    /// Task counts by Meeting file and modification date, so the list re-reads only the files that changed.
+    private static let taskCache = OSAllocatedUnfairLock(initialState: [String: (Date, MeetingText.Tasks)]())
+
+    static func tasks(_ url: URL) -> MeetingText.Tasks? {
+        guard let date = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate else { return nil }
+        if let hit = taskCache.withLock({ $0[url.path] }), hit.0 == date { return hit.1 }
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+        let tasks = MeetingText.taskCount(in: Processing.notes(ofMeetingFile: text))
+        taskCache.withLock { $0[url.path] = (date, tasks) }
+        return tasks
     }
 
     /// Sets the title (frontmatter and H1) and renames the Meeting file to match. An unedited file stays recognised
@@ -132,7 +151,8 @@ struct MeetingFileHeader {
     var date: Date?
     var minutes: Int?
     /// `tags` includes `self-recording`.
-    var selfRecording = false
+    var selfRecording: Bool { tags.contains(MeetingFileWriter.selfRecordingTag) }
+    var tags: [String] = []
 
     init?(url: URL) {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
@@ -147,7 +167,7 @@ struct MeetingFileHeader {
         title = fields["title"].map(Self.unquote)
         date = fields["date"].flatMap { ISO8601DateFormatter().date(from: $0) }
         minutes = fields["duration"].flatMap { Int($0) }
-        selfRecording = Self.tags(fields["tags"]).contains(MeetingFileWriter.selfRecordingTag)
+        tags = Self.tags(fields["tags"])
     }
 
     /// An inline YAML array's items: `[a, "b"]` → a, b. A block list (`tags:` then `- a` lines) isn't read here.

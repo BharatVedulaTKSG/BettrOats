@@ -52,7 +52,7 @@ public struct TokenUsage: Codable, Sendable, Equatable {
 
 /// One request BettrOats made to a Notes service: when, for which Meeting, which model, how many tokens.
 public struct UsageRecord: Codable, Sendable, Equatable {
-    public enum Purpose: String, Codable, Sendable { case notes, vocabulary, test }
+    public enum Purpose: String, Codable, Sendable { case notes, vocabulary, ask, test }
 
     public var date: Date
     /// The Meeting folder id; nil for a Settings test.

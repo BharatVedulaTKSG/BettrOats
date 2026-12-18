@@ -75,6 +75,18 @@ public enum NotesWriter {
         return "Recorded on \(f.string(from: date)).\n\n"
     }
 
+    /// The user's own notes, the outline to enhance; nil or blank writes Notes from the Transcript alone. Processing sets it.
+    @TaskLocal public static var userNotes: String?
+
+    /// `about-me.md` text and text read off the shared screen (`MeetingFolder.screenText`); nil adds nothing. Processing sets them.
+    @TaskLocal public static var aboutMe: String?
+    @TaskLocal public static var screenText: String?
+
+    static let screenPrompt = "Text seen on the shared screen, by time in the recording (context only; the transcript wins where they differ):"
+
+    static let enhancePrompt = "The user's own notes are below. Keep every point they wrote, in their order, as the outline. "
+        + "Expand each from the transcript; add what they missed under the headings."
+
     /// Tokens kept free for the model's reply.
     static let replyTokens = 2_048
 
@@ -83,6 +95,11 @@ public enum NotesWriter {
             let corrected = try await UsageLedger.$purpose.withValue(.vocabulary) { try await correctVocabulary(turns, vocabulary, backend) }
             var system = prompt + "\n\nStart your reply with one line `Title: <a specific title of at most eight words, no date>`, then the notes."
             if !vocabulary.isEmpty { system += " Spell these names and terms exactly: \(vocabulary.joined(separator: ", "))." }
+            system += AboutMe.section(aboutMe)
+            if let screen = screenText, !screen.isEmpty { system += "\n\n\(screenPrompt)\n\(screen)" }
+            if let mine = userNotes?.trimmingCharacters(in: .whitespacesAndNewlines), !mine.isEmpty {
+                system += "\n\n\(enhancePrompt)\n\n\(mine)"
+            }
             var notes = Notes(reply: try await write(corrected.plainText, transcript: true, system: system, backend))
             notes.markdown = omitEmptySections(notes.markdown)
             if notes.title == nil, notes.markdown.hasPrefix("# ") { // a model that headed its notes with the title

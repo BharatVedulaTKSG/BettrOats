@@ -102,9 +102,8 @@ enum Snapshots {
         await pause(0.5)
         for step in OnboardingView.Step.allCases {
             OnboardingPanel.shared.flow.step = step
-            await pause(step == .welcome ? 7.5 : 6.5) // let the demo call get a few lines in
+            await pause(2)
             if let screen = NSScreen.main {
-                // Below the menu bar: the call strip at the top and the subtitles at the bottom are part of the picture.
                 // Without the menu bar and the Dock, which belong to whoever runs this.
                 await captureArea(screen.visibleFrame, to: folder.appendingPathComponent("onboarding-\(step).png"))
             }

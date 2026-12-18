@@ -59,35 +59,45 @@ struct LoadedMeeting: Equatable {
 // MARK: Notes
 
 /// The user's own notes, in a plain text editor. Saved a moment after typing stops, and when the Meeting closes.
-struct NotesPane: View {
+struct NotesPane<Banner: View>: View {
     let folder: MeetingFolder?
     let editable: Bool
+    /// Under the heading, above the notes: "New notes are ready".
+    let banner: Banner
+    /// The notes typed before Processing, when Processing enhanced them.
+    private let original: String?
     @State private var text: String
     @State private var saved: String
     @State private var pending: Task<Void, Never>?
     /// Status feedback beside the heading: "Saved" for a moment after each save, or why it couldn't.
     @State private var status: String?
 
-    init(folder: MeetingFolder?, notes: String, editable: Bool) {
+    init(folder: MeetingFolder?, notes: String, editable: Bool, @ViewBuilder banner: () -> Banner = { EmptyView() }) {
         self.folder = folder
         self.editable = editable
+        self.banner = banner()
+        original = folder?.readCheckpoint(Processing.userNotes, as: String.self)
         _text = State(initialValue: notes)
         _saved = State(initialValue: notes)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.s2) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("Notes").font(Theme.eyebrow).textCase(.uppercase).tracking(0.6).foregroundStyle(Theme.ink3)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer()
-                if let status {
-                    Text(status).font(Theme.meta).foregroundStyle(Theme.ink3).transition(.opacity)
+            // The banner hangs off the heading, so while it's empty it adds no gap.
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("Notes").font(Theme.eyebrow).textCase(.uppercase).tracking(0.6).foregroundStyle(Theme.ink3)
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    if let status {
+                        Text(status).font(Theme.meta).foregroundStyle(Theme.ink3).transition(.opacity)
+                    }
                 }
+                .animation(Theme.fade, value: status)
+                banner
             }
             .padding(.leading, 5)
-            .animation(Theme.fade, value: status)
-            editor
+            UserNotesSwitch(original: original) { editor }
         }
     }
 
@@ -125,6 +135,7 @@ struct NotesPane: View {
         do {
             try Processing.saveNotes(folder, text)
             saved = text
+            AppModel.shared.objectWillChange.send() // the sidebar's task pie re-reads the Meeting file
             status = "Saved"
             Task {
                 try? await Task.sleep(for: .seconds(1.5))
@@ -546,7 +557,7 @@ struct RecordingPill: View {
                 .animation(Theme.reduceMotion ? nil : .easeInOut(duration: 0.9).repeatForever(autoreverses: true), value: pulse)
                 .onAppear { pulse = true }
                 .accessibilityHidden(true)
-            Text(since, style: .timer).font(Theme.uiStrong.monospacedDigit()).foregroundStyle(Theme.ink)
+            ElapsedText(since: since).font(Theme.uiStrong).foregroundStyle(Theme.ink)
             if let stop {
                 Button("Stop", action: stop).buttonStyle(PillButtonStyle(tint: Theme.recording))
                     .keyboardShortcut(".", modifiers: .command)
@@ -556,5 +567,90 @@ struct RecordingPill: View {
         .glassTile(radius: 20)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Recording")
+    }
+}
+
+/// Time since `since`, ticking each second; the digits roll unless Reduce Motion is on.
+struct ElapsedText: View {
+    let since: Date
+
+    var body: some View {
+        TimelineView(.periodic(from: since, by: 1)) { timeline in
+            let text = MenuPanel.elapsed(since: since, now: timeline.date)
+            Text(text).monospacedDigit()
+                .contentTransition(Motion.reduced ? .identity : .numericText())
+                .animation(Motion.reduced ? nil : .snappy(duration: 0.25), value: text)
+        }
+    }
+}
+
+/// Processing as its steps: done ones ticked, the running one in semibold with its glyph and how long it has run,
+/// the rest dim. `since` nil: no step has begun (queued), so none runs.
+struct ProcessingSteps: View {
+    let done: [MeetingStatus.Step]
+    var writesNotes = true
+    var since: Date?
+    var now = Date()
+
+    private static let steps: [(MeetingStatus.Step, String, [String])] = [
+        (.transcribe, "Transcribe", DotGlyph.wave), (.speakers, "Name speakers", DotGlyph.speakers),
+        (.merge, "Merge tracks", DotGlyph.merge), (.notes, "Write Notes", DotGlyph.notes),
+    ]
+
+    var body: some View {
+        let steps = Self.steps.filter { writesNotes || $0.0 != .notes }
+        let running = since == nil ? nil : steps.first { !done.contains($0.0) }?.0
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(steps, id: \.0) { step, name, glyph in
+                let finished = done.contains(step), current = step == running
+                HStack(spacing: Theme.s4) {
+                    DotGlyph(rows: finished ? DotGlyph.check : glyph, color: current ? Theme.accent : Theme.ink2,
+                             opacity: current ? 1 : finished ? 0.7 : 0.3)
+                    Text(name).font(current ? Theme.uiStrong : Theme.ui).foregroundStyle(current ? Theme.ink : finished ? Theme.ink2 : Theme.ink3)
+                    Spacer(minLength: Theme.s4)
+                    if current, let since {
+                        Text(Duration.seconds(max(0, now.timeIntervalSince(since))).formatted(.time(pattern: .minuteSecond)))
+                            .font(Theme.mono).foregroundStyle(Theme.accent)
+                    }
+                }
+                .frame(height: 38)
+                .accessibilityElement(children: .combine)
+                .accessibilityValue(finished ? "Done" : current ? "In progress" : "Waiting")
+            }
+        }
+        .frame(width: 280)
+        .animation(Theme.gentle, value: done)
+    }
+}
+
+/// A Meeting's action items at a glance: a ring with a wedge for the share ticked, a quiet ring with a tick when all
+/// are, and "1 of 2" beside it when `count`.
+struct TasksPie: View {
+    let tasks: MeetingText.Tasks
+    var count = false
+
+    var body: some View {
+        let share = Double(tasks.done) / Double(max(1, tasks.total)), all = tasks.done == tasks.total
+        HStack(spacing: Theme.s2) {
+            if count { Text("\(tasks.done) of \(tasks.total)").font(Theme.meta).monospacedDigit().foregroundStyle(Theme.ink3).fixedSize() }
+            Canvas { context, size in
+                let mid = CGPoint(x: size.width / 2, y: size.height / 2), tint = all ? Theme.ink3 : Theme.accent
+                context.stroke(Path(ellipseIn: CGRect(origin: .zero, size: size).insetBy(dx: 0.7, dy: 0.7)), with: .color(tint), lineWidth: 1.3)
+                if all {
+                    var tick = Path()
+                    tick.addLines([CGPoint(x: mid.x - 2.8, y: mid.y + 0.2), CGPoint(x: mid.x - 0.8, y: mid.y + 2.2), CGPoint(x: mid.x + 3, y: mid.y - 2)])
+                    context.stroke(tick, with: .color(tint), style: StrokeStyle(lineWidth: 1.3, lineCap: .round, lineJoin: .round))
+                } else if share > 0 {
+                    var wedge = Path()
+                    wedge.move(to: mid)
+                    wedge.addArc(center: mid, radius: size.width / 2 - 3, startAngle: .degrees(-90), endAngle: .degrees(-90 + 360 * share), clockwise: false)
+                    wedge.closeSubpath()
+                    context.fill(wedge, with: .color(tint))
+                }
+            }
+            .frame(width: 14, height: 14)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(tasks.done) of \(tasks.total) action items done")
     }
 }

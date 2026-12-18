@@ -47,6 +47,25 @@ public protocol NotesBackend: Sendable {
     /// Approximate context size in tokens, used to decide when to summarise in pieces.
     var contextTokens: Int { get }
     func complete(system: String, user: String) async throws -> String
+    /// The reply in pieces as it is written (Ask). By default the whole reply arrives as one piece.
+    func stream(system: String, user: String) -> AsyncThrowingStream<String, Error>
+}
+
+extension NotesBackend {
+    // ponytail: every backend answers in one piece; real SSE per backend when a long wait for the first words matters.
+    public func stream(system: String, user: String) -> AsyncThrowingStream<String, Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    continuation.yield(try await complete(system: system, user: user))
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
 }
 
 /// The Transcription backend types (ADR 0003).

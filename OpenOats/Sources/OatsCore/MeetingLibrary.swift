@@ -10,6 +10,8 @@ public struct MeetingLibrary: Sendable {
         public var duration: TimeInterval?
         public var state: MeetingStatus.State
         public var participants: [String]
+        /// The folders the Meeting is in.
+        public var folders: [String] = []
         /// The Meeting file (transcript and notes), once processed.
         public var file: URL?
     }
@@ -38,7 +40,7 @@ public struct MeetingLibrary: Sendable {
             startedAt: status.startedAt,
             duration: status.length,
             state: status.state,
-            participants: front["participants"] ?? [],
+            participants: front["participants"] ?? [], folders: status.folders ?? [],
             file: file
         )
     }

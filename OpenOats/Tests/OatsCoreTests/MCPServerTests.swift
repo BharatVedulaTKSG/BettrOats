@@ -48,7 +48,8 @@ import Testing
         #expect(server.handle(Data(#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#.utf8)) == nil)
         let tools = try #require(try send(["jsonrpc": "2.0", "id": 2, "method": "tools/list"])["result"] as? [String: Any])
         let names = (tools["tools"] as? [[String: Any]])?.compactMap { $0["name"] as? String }
-        #expect(names == ["list_meetings", "get_meeting", "search_meetings", "get_live_transcript"])
+        #expect(names == ["list_meetings", "get_meeting", "search_meetings", "get_live_transcript", "search_transcripts",
+                          "get_meeting_transcript", "get_meeting_attachment", "list_folders", "list_templates", "list_recipes", "get_about_me"])
         #expect((try send(["jsonrpc": "2.0", "id": 3, "method": "nope"])["error"] as? [String: Any])?["code"] as? Int == -32601)
     }
 
@@ -96,6 +97,60 @@ import Testing
         #expect(front["title"] == ["A \"quoted\" call"])
         #expect(front["participants"] == ["You", "Ana"])
         #expect(front["body"] == nil)
+    }
+
+    @Test func searchesTranscriptsWithTimesAndFilters() throws {
+        let pricing = try meeting("Pricing review", at: Workspace.start, participants: ["You", "Jane Cooper"], transcript: [
+            "[00:00:03] **You:** Morning.", "[00:12:41] **Jane Cooper:** The pricing page needs the new tiers.",
+            "[00:12:50] **You:** Agreed, I'll draft them.",
+        ])
+        _ = try meeting("Stand-up", at: Workspace.start.addingTimeInterval(86_400), participants: ["You", "Marcus Lee"],
+                        transcript: ["[00:00:05] **Marcus Lee:** Nothing on pricing from me, the build is green."])
+        try ws.store.setFolders(["Customers"], for: pricing)
+
+        let all = try call("search_transcripts", ["query": "pricing"]).text
+        #expect(all.contains("Pricing review") && all.contains("Stand-up"))
+        // The line that matched, with the lines around it.
+        #expect(all.contains("    [00:12:41] Jane Cooper: The pricing page needs the new tiers.\n    [00:12:50] You: Agreed, I'll draft them."))
+        #expect(all.contains("in Customers"))
+
+        let filed = try call("search_transcripts", ["query": "pric", "folder": "customers"]).text
+        #expect(filed.contains("Pricing review") && !filed.contains("Stand-up"))
+        #expect(try call("search_transcripts", ["query": "pricing", "person": "marcus"]).text.contains("Pricing review") == false)
+        #expect(try call("search_transcripts", ["query": "pricing", "since": "2025-11-17"]).text.contains("Jane Cooper") == false)
+        #expect(try call("search_transcripts", ["query": "zebra"]).text == "Nothing found for \"zebra\".")
+        #expect(try call("search_transcripts", ["query": "pricing", "since": "soon"]).isError)
+
+        #expect(try call("list_folders").text == "- Customers · 1 Meeting")
+        #expect(try call("list_meetings", ["folder": "Customers"]).text.contains("Stand-up") == false)
+    }
+
+    @Test func readsATranscriptAroundATime() throws {
+        let folder = try meeting("Pricing review", at: Workspace.start, participants: ["You", "Jane Cooper"], transcript: [
+            "[00:00:03] **You:** One.", "[00:05:00] **Jane Cooper:** Two.", "[00:12:41] **Jane Cooper:** Three.", "[00:20:00] **You:** Four.",
+        ])
+        #expect(try call("get_meeting_transcript", ["id": folder.id]).text.components(separatedBy: "\n").count == 4)
+        #expect(try call("get_meeting_transcript", ["id": folder.id, "around": "00:13:00", "lines": 1]).text
+            == "[00:05:00] Jane Cooper: Two.\n[00:12:41] Jane Cooper: Three.\n[00:20:00] You: Four.")
+        #expect(try call("get_meeting_transcript", ["id": folder.id, "around": "later"]).isError)
+        #expect(try call("get_meeting_transcript", ["id": "nope"]).isError)
+    }
+
+    @Test func returnsSharedScreenSnapshotsAsImages() throws {
+        let folder = try meeting("Pricing review", at: Workspace.start, participants: ["You"], transcript: ["[00:00:03] **You:** One."])
+        #expect(try call("get_meeting_attachment", ["id": folder.id]).text == "Pricing review has no shared-screen snapshots.")
+        #expect(try call("get_meeting_attachment", ["id": folder.id, "time": "00:01:00"]).isError)
+        try FileManager.default.createDirectory(at: folder.screensFolder, withIntermediateDirectories: true)
+        for (name, bytes) in [("000060.png", "first"), ("000754.png", "second")] {
+            try Data(bytes.utf8).write(to: folder.screensFolder.appendingPathComponent(name))
+        }
+        #expect(try call("get_meeting_attachment", ["id": folder.id]).text.hasSuffix("- 00:01:00\n- 00:12:34"))
+        let reply = try send(["jsonrpc": "2.0", "id": 9, "method": "tools/call",
+                              "params": ["name": "get_meeting_attachment", "arguments": ["id": folder.id, "time": "00:10:00"]]])
+        let content = try #require((reply["result"] as? [String: Any])?["content"] as? [[String: Any]])
+        #expect(content.first?["text"] as? String == "Pricing review, shared screen at 00:01:00")
+        #expect(content.last?["type"] as? String == "image" && content.last?["mimeType"] as? String == "image/png")
+        #expect(content.last?["data"] as? String == Data("first".utf8).base64EncodedString())
     }
 }
 

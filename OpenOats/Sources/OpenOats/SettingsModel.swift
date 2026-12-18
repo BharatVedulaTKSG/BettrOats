@@ -275,7 +275,7 @@ final class SettingsModel: ObservableObject {
         calendarDenied = CalendarTitles.denied
     }
 
-    enum Tab: String, CaseIterable { case general, live, speakers, transcription, notes }
+    enum Tab: String, CaseIterable { case general, live, speakers, transcription, notes, integrations }
     @Published var settingsTab = Tab.general
 
     // MARK: Permissions

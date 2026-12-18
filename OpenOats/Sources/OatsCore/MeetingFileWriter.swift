@@ -17,10 +17,15 @@ enum MeetingFileWriter {
         var defaultSpeaker: String
         /// Only your microphone: tagged `self-recording`, and titled "Self-recording, <date>" without a Notes title.
         var selfRecording = false
+        /// The folders the Meeting is in: tags after `self-recording`.
+        var folders: [String] = []
     }
 
     /// The Meeting file tag of a Self-recording.
     static let selfRecordingTag = "self-recording"
+
+    /// The frontmatter's `tags: [a, b]`.
+    static func tagsLine(_ tags: [String]) -> String { "tags: [\(tags.joined(separator: ", "))]" }
 
     /// `YYYY-MM-DD-HHMM` at the start of a Meeting file name (2.0 and 1.x).
     static let datePrefix = #"^\d{4}-\d{2}-\d{2}-\d{4}"#
@@ -50,7 +55,8 @@ enum MeetingFileWriter {
         if let language = c.language { lines.append("language: \(language)") }
         if let engine = c.engine { lines.append("engine: \(engine)") }
         if c.interrupted { lines.append("interrupted: true") }
-        if c.selfRecording { lines.append("tags: [\(selfRecordingTag)]") }
+        let tags = (c.selfRecording ? [selfRecordingTag] : []) + c.folders
+        if !tags.isEmpty { lines.append(tagsLine(tags)) }
         lines += ["x_openoats_meeting: \(quote(c.meetingID))", "---", "", "# \(title)", ""]
         if let notes = c.notes?.trimmingCharacters(in: .whitespacesAndNewlines), !notes.isEmpty {
             lines += [notes, ""]

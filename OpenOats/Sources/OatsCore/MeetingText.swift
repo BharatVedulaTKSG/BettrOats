@@ -58,11 +58,30 @@ public struct MeetingText: Sendable {
 
     /// Unchecked tasks in some notes.
     public static func actionItems(in notes: String) -> [String] {
+        tasks(notes).compactMap { $0.done ? nil : $0.text }
+    }
+
+    /// Ticked (`[x]` or `[X]`) and all tasks in some notes.
+    public struct Tasks: Sendable, Equatable {
+        public var done: Int
+        public var total: Int
+        public init(done: Int, total: Int) { self.done = done; self.total = total }
+    }
+
+    public static func taskCount(in notes: String) -> Tasks {
+        let all = tasks(notes)
+        return Tasks(done: all.filter(\.done).count, total: all.count)
+    }
+
+    /// `- [ ] …`, `* [x] …`, `+ [X] …` lines: ticked or not, and the text without the box.
+    private static func tasks(_ notes: String) -> [(done: Bool, text: String)] {
         notes.components(separatedBy: "\n").compactMap { line in
             let t = line.trimmingCharacters(in: .whitespaces)
-            for box in ["- [ ] ", "* [ ] ", "+ [ ] "] where t.hasPrefix(box) {
-                let item = plainInline(String(t.dropFirst(box.count))).trimmingCharacters(in: .whitespaces)
-                return item.isEmpty ? nil : item
+            for bullet in ["- ", "* ", "+ "] {
+                for (box, done) in [("[ ] ", false), ("[x] ", true), ("[X] ", true)] where t.hasPrefix(bullet + box) {
+                    let item = plainInline(String(t.dropFirst(6))).trimmingCharacters(in: .whitespaces)
+                    return item.isEmpty ? nil : (done, item)
+                }
             }
             return nil
         }

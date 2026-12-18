@@ -261,12 +261,14 @@ import Testing
         let a = try ws.recordedMeeting()
         let b = try ws.recordedMeeting(start: Workspace.start.addingTimeInterval(7200))
         // While the backend works on one Meeting, the state of the other.
-        let seen = Log<(String, MeetingStatus.State?)>()
+        let seen = Log<(String, MeetingStatus.State?, Date?)>()
         let transcription = FakeTranscription(segments: basicTracks, during: { audio in
             let other = audio.deletingLastPathComponent().lastPathComponent == a.id ? b : a
-            seen.add((other.id, try? other.readStatus().state))
+            let status = try? other.readStatus()
+            seen.add((other.id, status?.state, status?.stepStartedAt))
         })
         let queue = ProcessingQueue(store: ws.store) { [ws] in ws.options(transcription) }
+        try b.updateStatus { $0.stepStartedAt = .distantPast } // as a run that died left it
         try await queue.enqueue(a)
         try await queue.enqueue(b)
         await queue.waitUntilIdle()
@@ -274,7 +276,7 @@ import Testing
         #expect(ws.meetingFiles.count == 2)
         #expect(try a.readStatus().state == .done && b.readStatus().state == .done)
         #expect(seen.items.count == 4)
-        #expect(seen.items.filter { $0.0 == b.id }.allSatisfy { $0.1 == .processing }) // b waits while a runs
+        #expect(seen.items.filter { $0.0 == b.id }.allSatisfy { $0.1 == .processing && $0.2 == nil }) // b waits, no step begun
         #expect(seen.items.filter { $0.0 == a.id }.allSatisfy { $0.1 == .done }) // a is done before b starts
     }
 
